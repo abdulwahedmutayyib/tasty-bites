@@ -1,0 +1,174 @@
+---
+- name: Prepare and harden Ubuntu hosts for Tasty Bites operations
+  hosts: app_servers
+  become: true
+  gather_facts: true
+  serial: 1
+  vars_files:
+    - vars/versions.yml
+  vars:
+    apt_keyring_dir: /etc/apt/keyrings
+    docker_keyring: /etc/apt/keyrings/docker.asc
+    kubernetes_keyring: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    helm_keyring: /etc/apt/keyrings/helm.asc
+    docker_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+    kubernetes_repository: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/"
+  pre_tasks:
+    - name: Require a supported Ubuntu server
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_major_version in ['22', '24']
+        fail_msg: "setup-server.yml supports Ubuntu 22.04 and 24.04 hosts."
+
+    - name: Validate the configured management SSH port
+      ansible.builtin.assert:
+        that:
+          - ssh_port | int >= 1
+          - ssh_port | int <= 65535
+          - ssh_port | int in (ufw_allowed_tcp_ports | map('int') | list)
+        fail_msg: "The active SSH port must be present in ufw_allowed_tcp_ports before enabling UFW."
+
+  tasks:
+    - name: Install host firewall, repository and SSH prerequisites
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, gnupg, openssh-server, ufw]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure APT keyring directory exists
+      ansible.builtin.file:
+        path: "{{ apt_keyring_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Docker repository signing key
+      ansible.builtin.get_url:
+        url: "{{ docker_gpg_url }}"
+        dest: "{{ docker_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure the official Docker APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch={{ docker_arch }} signed-by={{ docker_keyring }}] {{ docker_apt_repository }} {{ ansible_distribution_release }} stable"
+        filename: docker
+        state: present
+        update_cache: true
+
+    - name: Install Kubernetes APT repository signing key
+      ansible.builtin.get_url:
+        url: "{{ kubernetes_repository }}Release.key"
+        dest: "{{ kubernetes_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure the signed Kubernetes APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by={{ kubernetes_keyring }}] {{ kubernetes_repository }} /"
+        filename: kubernetes
+        state: present
+        update_cache: true
+
+    - name: Install Helm repository signing key
+      ansible.builtin.get_url:
+        url: "{{ helm_gpg_url }}"
+        dest: "{{ helm_keyring }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure the signed Helm APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch={{ docker_arch }} signed-by={{ helm_keyring }}] {{ helm_apt_repository }} all main"
+        filename: helm-stable-debian
+        state: present
+        update_cache: true
+
+    - name: Install Docker Engine, Compose, kubectl and Helm
+      ansible.builtin.apt:
+        name: [containerd.io, docker-buildx-plugin, docker-ce, docker-ce-cli, docker-compose-plugin, helm, kubectl]
+        state: present
+        update_cache: true
+
+    - name: Configure bounded Docker logs and live restore
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          {
+            "live-restore": true,
+            "log-driver": "local",
+            "log-opts": { "max-size": "10m", "max-file": "3" }
+          }
+      notify: Restart Docker
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Install SSH hardening configuration before cloud-init snippets
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-tasty-bites-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          PermitEmptyPasswords no
+          PubkeyAuthentication yes
+          MaxAuthTries 4
+          LoginGraceTime 30
+          X11Forwarding no
+          ClientAliveInterval 300
+          ClientAliveCountMax 2
+      notify: Reload SSH
+
+    - name: Allow SSH before enabling the firewall
+      ansible.builtin.command:
+        argv: [ufw, allow, "{{ ssh_port }}/tcp"]
+      changed_when: false
+
+    - name: Allow explicitly approved host TCP ports
+      ansible.builtin.command:
+        argv: [ufw, allow, "{{ item }}/tcp"]
+      loop: "{{ ufw_allowed_tcp_ports | unique | list }}"
+      changed_when: false
+
+    - name: Set UFW default inbound policy to deny
+      ansible.builtin.command:
+        argv: [ufw, default, deny, incoming]
+      changed_when: false
+
+    - name: Set UFW default outbound policy to allow
+      ansible.builtin.command:
+        argv: [ufw, default, allow, outgoing]
+      changed_when: false
+
+    - name: Enable UFW after SSH has an allow rule
+      ansible.builtin.command:
+        argv: [ufw, --force, enable]
+      changed_when: false
+
+  handlers:
+    - name: Restart Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        state: restarted
+
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded

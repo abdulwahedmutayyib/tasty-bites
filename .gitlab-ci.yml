@@ -29,6 +29,15 @@ security-and-lint:
     - cd "$CI_PROJECT_DIR/apps/admin-panel" && pnpm install --frozen-lockfile && pnpm audit
     - cd "$CI_PROJECT_DIR" && git diff --check
 
+ansible-syntax:
+  stage: security-and-lint
+  image: alpine:3.24
+  before_script:
+    - apk add --no-cache ansible
+  script:
+    - ansible-playbook --syntax-check -i 'app_servers,' infra/ansible/setup-server.yml
+    - ansible-playbook --syntax-check -i localhost, infra/ansible/deploy-k8s.yml
+
 test:
   extends: .node-pnpm
   stage: test
@@ -99,13 +108,17 @@ deploy-staging:
   before_script:
     - apk add --no-cache ansible kubectl openssh-client
     - install -d -m 700 "$HOME/.kube"
-    - printf '%s' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"
+    - if [ -f "$KUBECONFIG_CONTENT" ]; then cp "$KUBECONFIG_CONTENT" "$HOME/.kube/config"; else printf '%s' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"; fi
     - chmod 600 "$HOME/.kube/config"
     - printf '%s' "$ANSIBLE_INVENTORY_CONTENT" > /tmp/tasty-bites-inventory.ini
     - chmod 600 /tmp/tasty-bites-inventory.ini
+    - test -n "$ANSIBLE_VAULT_FILE" && test -s "$ANSIBLE_VAULT_FILE"
+    - test -n "$ANSIBLE_VAULT_PASSWORD_FILE" && test -s "$ANSIBLE_VAULT_PASSWORD_FILE"
+    - cp "$ANSIBLE_VAULT_FILE" "$CI_PROJECT_DIR/infra/ansible/vault.yml"
+    - chmod 600 "$CI_PROJECT_DIR/infra/ansible/vault.yml"
   script:
     - test -s "$HOME/.kube/config" && test -s /tmp/tasty-bites-inventory.ini
-    - ansible-playbook -i /tmp/tasty-bites-inventory.ini infra/ansible/deploy-k8s.yml -e "image_tag=$IMAGE_TAG" -e "environment=staging"
+    - ansible-playbook -i /tmp/tasty-bites-inventory.ini infra/ansible/deploy-k8s.yml --vault-password-file "$ANSIBLE_VAULT_PASSWORD_FILE" -e "image_tag=$IMAGE_TAG" -e "registry_image=$CI_REGISTRY_IMAGE" -e "environment=staging"
     - kubectl -n tasty-bites rollout status deployment/backend-api --timeout=180s
     - kubectl -n tasty-bites rollout status deployment/customer-web --timeout=180s
     - kubectl -n tasty-bites rollout status deployment/admin-panel --timeout=180s
@@ -124,13 +137,17 @@ deploy-production:
   before_script:
     - apk add --no-cache ansible kubectl openssh-client
     - install -d -m 700 "$HOME/.kube"
-    - printf '%s' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"
+    - if [ -f "$KUBECONFIG_CONTENT" ]; then cp "$KUBECONFIG_CONTENT" "$HOME/.kube/config"; else printf '%s' "$KUBECONFIG_CONTENT" > "$HOME/.kube/config"; fi
     - chmod 600 "$HOME/.kube/config"
     - printf '%s' "$ANSIBLE_INVENTORY_CONTENT" > /tmp/tasty-bites-inventory.ini
     - chmod 600 /tmp/tasty-bites-inventory.ini
+    - test -n "$ANSIBLE_VAULT_FILE" && test -s "$ANSIBLE_VAULT_FILE"
+    - test -n "$ANSIBLE_VAULT_PASSWORD_FILE" && test -s "$ANSIBLE_VAULT_PASSWORD_FILE"
+    - cp "$ANSIBLE_VAULT_FILE" "$CI_PROJECT_DIR/infra/ansible/vault.yml"
+    - chmod 600 "$CI_PROJECT_DIR/infra/ansible/vault.yml"
   script:
     - test -s "$HOME/.kube/config" && test -s /tmp/tasty-bites-inventory.ini
-    - ansible-playbook -i /tmp/tasty-bites-inventory.ini infra/ansible/deploy-k8s.yml -e "image_tag=$IMAGE_TAG" -e "environment=production"
+    - ansible-playbook -i /tmp/tasty-bites-inventory.ini infra/ansible/deploy-k8s.yml --vault-password-file "$ANSIBLE_VAULT_PASSWORD_FILE" -e "image_tag=$IMAGE_TAG" -e "registry_image=$CI_REGISTRY_IMAGE" -e "environment=production"
     - kubectl -n tasty-bites rollout status deployment/backend-api --timeout=300s
     - kubectl -n tasty-bites rollout status deployment/customer-web --timeout=300s
     - kubectl -n tasty-bites rollout status deployment/admin-panel --timeout=300s

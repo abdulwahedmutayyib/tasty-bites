@@ -5,8 +5,14 @@ node_modules/
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfstate.backup
+*.tfvars
+*.tfvars.json
+*.tfplan
 *.pem
 *.key
+infra/terraform/backend.hcl
+infra/ansible/vault.yml
 npm-debug.log*
 coverage/
 dist/

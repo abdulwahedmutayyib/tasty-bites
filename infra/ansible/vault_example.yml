@@ -1,0 +1,9 @@
+# Example only. Copy to vault.yml, replace every value, then encrypt it with
+# `ansible-vault encrypt infra/ansible/vault.yml`. Do not commit vault.yml.
+vault_postgres_password: "REPLACE_WITH_RANDOM_DATABASE_PASSWORD"
+vault_app_db_password: "REPLACE_WITH_RANDOM_APP_DATABASE_PASSWORD"
+vault_redis_password: "REPLACE_WITH_RANDOM_REDIS_PASSWORD"
+vault_jwt_secret: "REPLACE_WITH_RANDOM_JWT_SECRET_AT_LEAST_32_BYTES"
+vault_registry_server: "registry.example.invalid"
+vault_registry_username: "REPLACE_WITH_REGISTRY_DEPLOY_USER"
+vault_registry_password: "REPLACE_WITH_REGISTRY_DEPLOY_TOKEN"

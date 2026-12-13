@@ -49,4 +49,4 @@ The customer site and admin panel are served through `http://localhost:8088` and
 
 Set `CUSTOMER_API_BASE_URL` and `ADMIN_API_BASE_URL` before building only when serving a frontend separately from the same-origin Nginx proxy. These are public URLs and must not contain credentials.
 
-GitLab CI expects its standard protected registry variables plus protected deployment variables `KUBECONFIG_CONTENT` and `ANSIBLE_INVENTORY_CONTENT`. Production deployment is available only on protected semantic-version tags and requires manual approval.
+GitLab CI expects its standard protected registry variables plus protected deployment variables `KUBECONFIG_CONTENT`, `ANSIBLE_INVENTORY_CONTENT`, `ANSIBLE_VAULT_FILE` (a GitLab file-type variable containing an Ansible Vault-encrypted `vault.yml`) and `ANSIBLE_VAULT_PASSWORD_FILE` (a file-type variable containing the vault password). Production deployment is available only on protected semantic-version tags and requires manual approval.

@@ -1,0 +1,7 @@
+# Copy to backend.hcl (gitignored) and replace the values after running the
+# state-bootstrap configuration. Never put AWS credentials in this file.
+bucket       = "REPLACE_WITH_STATE_BUCKET_OUTPUT"
+region       = "us-east-1"
+kms_key_id   = "REPLACE_WITH_STATE_KMS_KEY_ARN_OUTPUT"
+encrypt      = true
+use_lockfile = true

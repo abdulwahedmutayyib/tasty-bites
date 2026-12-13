@@ -1,0 +1,11 @@
+---
+# Keep kubectl on the same minor version as the EKS control plane. Package
+# repositories provide current signed patches within this pinned minor line.
+kubernetes_minor_version: "1.37"
+docker_apt_repository: "https://download.docker.com/linux/ubuntu"
+docker_gpg_url: "https://download.docker.com/linux/ubuntu/gpg"
+helm_apt_repository: "https://baltocdn.com/helm/stable/debian/"
+helm_gpg_url: "https://baltocdn.com/helm/signing.asc"
+ssh_port: 22
+ufw_allowed_tcp_ports:
+  - 22

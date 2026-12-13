@@ -1,0 +1,170 @@
+---
+- name: Deploy the Tasty Bites Kubernetes workloads
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    manifest_dir: "{{ playbook_dir }}/../../k8s"
+    vault_file: "{{ playbook_dir }}/vault.yml"
+    vault_template: "{{ playbook_dir }}/templates/tasty-bites-secret.yml.j2"
+  pre_tasks:
+    - name: Check deployment input paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ manifest_dir }}"
+        - "{{ vault_file }}"
+      register: deploy_prerequisites
+
+    - name: Require Kubernetes manifests, encrypted vault values and image references
+      ansible.builtin.assert:
+        that:
+          - deploy_prerequisites.results[0].stat.isdir | default(false)
+          - deploy_prerequisites.results[1].stat.isreg | default(false)
+          - image_tag is defined
+          - image_tag is match('^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+          - registry_image is defined
+          - registry_image is match('^[A-Za-z0-9./:_-]+$')
+        fail_msg: "Provide the k8s/ tree, encrypted infra/ansible/vault.yml, image_tag and registry_image."
+
+    - name: Load deployment credentials from Ansible Vault
+      ansible.builtin.include_vars:
+        file: "{{ vault_file }}"
+      no_log: true
+
+    - name: Validate required vaulted credentials
+      ansible.builtin.assert:
+        that:
+          - vault_postgres_password | length >= 24
+          - vault_app_db_password | length >= 24
+          - vault_redis_password | length >= 24
+          - vault_jwt_secret | length >= 32
+          - vault_registry_server | length > 0
+          - vault_registry_username | length > 0
+          - vault_registry_password | length > 0
+        fail_msg: "Vault values are missing or too short."
+      no_log: true
+
+    - name: Confirm the cluster can be reached
+      ansible.builtin.command:
+        argv: [kubectl, cluster-info]
+      changed_when: false
+
+  tasks:
+    - name: Create the application namespace before secrets
+      ansible.builtin.command:
+        argv: [kubectl, apply, -f, "{{ manifest_dir }}/00-namespace.yaml"]
+
+    - name: Create a temporary file for the rendered application Secret
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yaml
+        prefix: tasty-bites-secret-
+      register: rendered_secret_file
+
+    - name: Create a temporary file for the registry pull Secret
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yaml
+        prefix: tasty-bites-registry-secret-
+      register: rendered_registry_secret_file
+
+    - name: Apply Vault-backed secrets and workloads
+      block:
+        - name: Render Kubernetes credentials from Vault
+          ansible.builtin.template:
+            src: "{{ vault_template }}"
+            dest: "{{ rendered_secret_file.path }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Apply application credentials without logging the Secret
+          ansible.builtin.command:
+            argv: [kubectl, apply, -f, "{{ rendered_secret_file.path }}"]
+          no_log: true
+
+        - name: Render registry pull credentials from Vault
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/templates/tasty-bites-registry-secret.yml.j2"
+            dest: "{{ rendered_registry_secret_file.path }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Apply image pull credentials without logging the Secret
+          ansible.builtin.command:
+            argv: [kubectl, apply, -f, "{{ rendered_registry_secret_file.path }}"]
+          no_log: true
+
+        - name: Discover Kubernetes YAML manifests
+          ansible.builtin.find:
+            paths: "{{ manifest_dir }}"
+            recurse: true
+            file_type: file
+            patterns: ["*.yaml", "*.yml"]
+          register: manifest_files
+
+        - name: Select manifests other than namespace and placeholder Secret
+          ansible.builtin.set_fact:
+            workload_manifests: >-
+              {{ manifest_files.files | map(attribute='path')
+                 | reject('search', '/(00-namespace|10-secret|secret)\.ya?ml$')
+                 | sort | list }}
+
+        - name: Apply non-secret Kubernetes manifests
+          ansible.builtin.command:
+            argv: [kubectl, apply, -f, "{{ item }}"]
+          loop: "{{ workload_manifests }}"
+
+        - name: Attach the registry pull Secret to application deployments
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - patch
+              - deployment
+              - "{{ item }}"
+              - --namespace=tasty-bites
+              - --type=merge
+              - --patch={"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"tasty-bites-registry"}]}}}}
+          loop: [backend-api, customer-web, admin-panel]
+
+        - name: Update application images to the pipeline tag
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - set
+              - image
+              - "deployment/{{ item.name }}"
+              - "{{ item.container }}={{ registry_image }}/{{ item.name }}:{{ image_tag }}"
+              - --namespace=tasty-bites
+          loop:
+            - { name: backend-api, container: backend-api }
+            - { name: customer-web, container: customer-web }
+            - { name: admin-panel, container: admin-panel }
+
+        - name: Wait for backend API rollout
+          ansible.builtin.command:
+            argv: [kubectl, rollout, status, deployment/backend-api, --namespace=tasty-bites, --timeout=300s]
+          changed_when: false
+
+        - name: Wait for customer web rollout
+          ansible.builtin.command:
+            argv: [kubectl, rollout, status, deployment/customer-web, --namespace=tasty-bites, --timeout=300s]
+          changed_when: false
+
+        - name: Wait for admin panel rollout
+          ansible.builtin.command:
+            argv: [kubectl, rollout, status, deployment/admin-panel, --namespace=tasty-bites, --timeout=300s]
+          changed_when: false
+
+      always:
+        - name: Remove rendered application Secret file
+          ansible.builtin.file:
+            path: "{{ rendered_secret_file.path }}"
+            state: absent
+          no_log: true
+
+        - name: Remove rendered registry Secret file
+          ansible.builtin.file:
+            path: "{{ rendered_registry_secret_file.path }}"
+            state: absent
+          no_log: true
