@@ -8,7 +8,7 @@ Requirements: Node.js 20+, npm, PostgreSQL 15+, and Redis 7+. From `apps/backend
 
 1. Copy the repository `.env.example` to `.env` and set a unique random `JWT_SECRET` (at least 32 bytes). Never commit `.env`.
 2. Create a PostgreSQL database and apply `apps/backend-api/schema.sql` using a database role limited to this application's database.
-3. Run `npm ci` and `npm start`.
+3. Run `pnpm install --frozen-lockfile` and `pnpm start`.
 
 The API listens on port 4000 by default. `GET /health` reports database readiness. `GET /metrics` exposes Prometheus metrics. `GET /api/home` returns active menu items and offers. Order and promo routes validate strict request schemas and compute prices on the server. Admin routes require a JWT issued by a trusted identity provider with `iss`, `aud`, `sub`, and `role: "ADMIN"` claims. This batch deliberately does not create a default admin account or expose a token-minting route.
 
@@ -30,8 +30,8 @@ Install and launch the backend:
 
 ```sh
 cd apps/backend-api
-npm ci
-npm start
+pnpm install --frozen-lockfile
+pnpm start
 ```
 
 Set `DATABASE_URL`, `CORS_ORIGINS`, and `JWT_SECRET` in the environment before running. `schema.sql` includes sample menu and offer data; sample data contains no credentials.
