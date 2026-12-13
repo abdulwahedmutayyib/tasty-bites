@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.terraform/
+*.tfstate
+*.tfstate.*
+*.pem
+*.key
+npm-debug.log*
+coverage/
+dist/

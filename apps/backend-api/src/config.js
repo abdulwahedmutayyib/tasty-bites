@@ -1,0 +1,33 @@
+'use strict';
+
+const { z } = require('zod');
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().url().default('redis://localhost:6379'),
+  CORS_ORIGINS: z.string().default('http://localhost:3000,http://localhost:3001'),
+  JWT_SECRET: z.string().min(32),
+  JWT_ISSUER: z.string().min(1).default('tasty-bites-api'),
+  JWT_AUDIENCE: z.string().min(1).default('tasty-bites-admin'),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60000),
+  RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(100),
+  ORDER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20)
+});
+
+function loadConfig(env = process.env) {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const names = parsed.error.issues.map((issue) => issue.path.join('.')).join(', ');
+    throw new Error(`Invalid or missing environment configuration: ${names}`);
+  }
+  const config = parsed.data;
+  const corsOrigins = config.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean);
+  if (corsOrigins.some((origin) => origin === '*' || !/^https?:\/\//.test(origin))) {
+    throw new Error('CORS_ORIGINS must contain explicit HTTP(S) origins and cannot contain wildcards');
+  }
+  return { ...config, corsOrigins };
+}
+
+module.exports = { loadConfig };
