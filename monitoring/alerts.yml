@@ -1,0 +1,22 @@
+groups:
+  - name: tasty-bites-api
+    rules:
+      - alert: TastyBitesApiDown
+        expr: up{job="tasty-bites-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Tasty Bites API metrics endpoint is unavailable
+          description: Prometheus has been unable to scrape backend-api for more than one minute.
+
+      - alert: TastyBitesHighHttp5xxRate
+        expr: |
+          sum(rate(http_requests_total{job="tasty-bites-api",status_code=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_requests_total{job="tasty-bites-api"}[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tasty Bites API 5xx rate is elevated
+          description: More than five percent of API requests have returned a 5xx status over the last five minutes.
