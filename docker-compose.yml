@@ -88,7 +88,8 @@ services:
       retries: 5
     networks: [app-net]
     read_only: true
-    tmpfs: [/tmp:size=16m,noexec,nosuid]
+    tmpfs:
+      - /tmp
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
@@ -107,7 +108,8 @@ services:
       retries: 5
     networks: [app-net]
     read_only: true
-    tmpfs: [/tmp:size=16m,noexec,nosuid]
+    tmpfs:
+      - /tmp
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
@@ -129,7 +131,8 @@ services:
       retries: 5
     networks: [app-net]
     read_only: true
-    tmpfs: [/tmp:size=32m,noexec,nosuid]
+    tmpfs:
+      - /tmp
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
