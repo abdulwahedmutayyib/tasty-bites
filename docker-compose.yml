@@ -90,8 +90,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      - /var/cache/nginx
-      - /var/run
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
@@ -112,8 +110,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      - /var/cache/nginx
-      - /var/run
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
@@ -137,8 +133,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      - /var/cache/nginx
-      - /var/run
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
 
