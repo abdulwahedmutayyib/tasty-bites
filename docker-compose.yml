@@ -52,7 +52,7 @@ services:
       PORT: 3000
       DATABASE_URL: postgresql://${APP_DB_USER:?Set APP_DB_USER in .env}:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8088}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_ISSUER: ${JWT_ISSUER:-tasty-bites-api}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-tasty-bites-admin}
@@ -115,9 +115,11 @@ services:
 
   nginx:
     image: nginx:1.31.11-alpine3.24-slim
+    user: "101:101"
+    entrypoint: ["nginx", "-g", "daemon off;"]
     restart: unless-stopped
     ports:
-      - ${APP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:8080
+      - ${APP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8088}:8080
     volumes:
       - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -177,4 +179,4 @@ volumes:
 networks:
   app-net:
     driver: bridge
-    internal: true
+    internal: false

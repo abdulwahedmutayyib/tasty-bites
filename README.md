@@ -45,7 +45,7 @@ docker compose up --build -d postgres redis backend-api customer-web admin-panel
 docker compose up -d prometheus grafana
 ```
 
-The customer site and admin panel are served through `http://localhost:8080` and `http://localhost:8080/admin/`. Prometheus is bound to `http://localhost:9090`, and Grafana to `http://localhost:3002`; all host bindings default to loopback. PostgreSQL and Redis have no published host ports. The API connects with the restricted `APP_DB_USER`, not the PostgreSQL bootstrap superuser. The schema is initialized when the database volume is first created. To start with a fresh local database, stop the stack and remove its `postgres_data` volume.
+The customer site and admin panel are served through `http://localhost:8088` and `http://localhost:8088/admin/`. Prometheus is bound to `http://localhost:9090`, and Grafana to `http://localhost:3002`; all host bindings default to loopback. PostgreSQL and Redis have no published host ports. The API connects with the restricted `APP_DB_USER`, not the PostgreSQL bootstrap superuser. The schema is initialized when the database volume is first created. To start with a fresh local database, stop the stack and remove its `postgres_data` volume.
 
 Set `CUSTOMER_API_BASE_URL` and `ADMIN_API_BASE_URL` before building only when serving a frontend separately from the same-origin Nginx proxy. These are public URLs and must not contain credentials.
 
