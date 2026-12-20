@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tasty-bites-config
+  labels:
+    app.kubernetes.io/part-of: tasty-bites
+data:
+  NODE_ENV: production
+  PORT: "3000"
+  JWT_ISSUER: tasty-bites-api
+  JWT_AUDIENCE: tasty-bites-admin
+  CORS_ORIGINS: https://{{ .Values.host }}
+  RATE_LIMIT_WINDOW_MS: "60000"
+  RATE_LIMIT_MAX: "100"
+  ORDER_RATE_LIMIT_MAX: "20"
+  UPLOAD_STORAGE: local
+  UPLOAD_DIR: {{ .Values.backend.uploadDir | quote }}
+  UPLOAD_PUBLIC_BASE_URL: {{ .Values.backend.uploadPublicBaseUrl | quote }}

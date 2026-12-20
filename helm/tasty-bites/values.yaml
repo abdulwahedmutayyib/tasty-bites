@@ -1,0 +1,24 @@
+host: tasty-bites.example.com
+imagePullSecret: tasty-bites-registry
+secretName: tasty-bites-secrets
+images:
+  backendApi: registry.example/tasty-bites/backend-api:latest
+  customerWeb: registry.example/tasty-bites/customer-web:latest
+  adminPanel: registry.example/tasty-bites/admin-panel:latest
+backend:
+  replicas: 1
+  storageSize: 5Gi
+  storageClassName: ""
+  uploadDir: /app/uploads/menu
+  uploadPublicBaseUrl: ""
+customerWeb:
+  replicas: 2
+adminPanel:
+  replicas: 2
+resources:
+  backendApi:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 750m, memory: 512Mi }
+  frontend:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 300m, memory: 128Mi }

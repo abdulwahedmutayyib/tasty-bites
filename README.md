@@ -53,6 +53,8 @@ Admins can upload a JPEG, PNG or WebP at `POST /api/admin/menu/:id/image` using 
 
 To verify against a running local stack, set `MENU_IMAGE_TEST_ADMIN_TOKEN` to a valid admin JWT and `MENU_IMAGE_TEST_ITEM_ID` to an existing item, then run `pnpm check:image-upload` from `apps/backend-api`. The script targets loopback only and checks unauthorized, invalid-type, oversized, stored-image and database URL behavior.
 
+Kubernetes Kustomize manifests are in `k8s/`; they route API, WebSocket, admin, customer and upload paths through NGINX Ingress and provision a persistent menu image PVC. PostgreSQL and Redis use TLS-enabled URLs stored in Ansible Vault. See [k8s/README.md](k8s/README.md) for validation, storage and hostname setup.
+
 Set `CUSTOMER_API_BASE_URL` and `ADMIN_API_BASE_URL` before building only when serving a frontend separately from the same-origin Nginx proxy. These are public URLs and must not contain credentials.
 
 GitLab CI expects its standard protected registry variables plus protected deployment variables `KUBECONFIG_CONTENT`, `ANSIBLE_INVENTORY_CONTENT`, `ANSIBLE_VAULT_FILE` (a GitLab file-type variable containing an Ansible Vault-encrypted `vault.yml`) and `ANSIBLE_VAULT_PASSWORD_FILE` (a file-type variable containing the vault password). Production deployment is available only on protected semantic-version tags and requires manual approval.

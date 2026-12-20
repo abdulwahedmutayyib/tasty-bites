@@ -39,6 +39,8 @@
           - vault_app_db_password | length >= 24
           - vault_redis_password | length >= 24
           - vault_jwt_secret | length >= 32
+          - vault_database_url is match('^postgres(ql)?://')
+          - vault_redis_url is match('^rediss?://')
           - vault_registry_server | length > 0
           - vault_registry_username | length > 0
           - vault_registry_password | length > 0
@@ -107,7 +109,7 @@
           ansible.builtin.set_fact:
             workload_manifests: >-
               {{ manifest_files.files | map(attribute='path')
-                 | reject('search', '/(00-namespace|10-secret|secret)\.ya?ml$')
+                 | reject('search', '/(00-namespace|10-secret|secret|kustomization)\.ya?ml$')
                  | sort | list }}
 
         - name: Apply non-secret Kubernetes manifests
