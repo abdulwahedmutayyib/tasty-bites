@@ -1,0 +1,10 @@
+.menu-image-row{flex-wrap:wrap;gap:11px;padding:14px 2px}
+.menu-thumb{width:54px;height:54px;flex:none;object-fit:cover;border-radius:8px;background:#f3eee7}
+.menu-thumb-empty{display:grid;place-items:center;font-size:24px}
+.image-upload-controls{display:flex;align-items:center;gap:8px;flex-basis:100%;margin-left:65px;flex-wrap:wrap}
+.image-picker,.upload-button{border:1px solid #e8ddd2;background:#fffaf5;color:#84553e;border-radius:6px;padding:7px 9px;font-size:9px;font-weight:700}
+.image-picker input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.upload-button{background:#e8784d;color:white;border-color:#e8784d}
+.upload-button:disabled{opacity:.55;cursor:wait}
+.upload-success,.upload-error{font-size:10px}
+.upload-success{color:#548244}.upload-error{color:#a94e42}

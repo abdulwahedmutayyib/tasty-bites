@@ -1,9 +1,11 @@
 'use strict';
 
 const express = require('express');
+const multer = require('multer');
 const { z } = require('zod');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { calculateDiscount, loadApplicableOffer, createOrder } = require('../services/orders');
+const { inspectImage } = require('../services/menuImageStorage');
 
 const statusSchema = z.object({
   status: z.enum(['PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'])
@@ -14,13 +16,39 @@ function asyncRoute(handler) {
   return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 }
 
-function createApiRouter({ pool, io, config, metrics }) {
+function createApiRouter({ pool, io, config, metrics, menuImageStorage }) {
   const router = express.Router();
   const authenticate = authenticateToken(config);
+  const imageUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 8, parts: 9 },
+    fileFilter(req, file, callback) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        const error = new Error('Only JPEG, PNG, and WebP image uploads are allowed.');
+        error.status = 400;
+        error.code = 'INVALID_IMAGE_TYPE';
+        return callback(error);
+      }
+      return callback(null, true);
+    }
+  }).single('image');
+
+  const createMenuSchema = z.object({
+    name: z.string().trim().min(1).max(100), description: z.string().trim().max(500).default(''),
+    category: z.enum(['Combos', 'Burgers & Wraps', 'Snacks', 'Drinks']),
+    priceCents: z.preprocess((value) => typeof value === 'string' && value !== '' ? Number(value) : value, z.number().int().min(0).max(10000000)),
+    isVegetarian: z.preprocess((value) => typeof value === 'string' ? value === 'true' : value, z.boolean()),
+    imageUrl: z.string().trim().url().refine((value) => {
+      try {
+        const url = new URL(value);
+        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+      } catch { return false; }
+    }, 'Image URL must use HTTP or HTTPS and contain no credentials.').optional()
+  }).strict();
 
   router.get('/home', asyncRoute(async (req, res) => {
     const [menu, offers] = await Promise.all([
-      pool.query(`SELECT m.id, m.name, m.description, m.category, m.price_cents, m.is_vegetarian,
+      pool.query(`SELECT m.id, m.name, m.description, m.category, m.price_cents, m.is_vegetarian, m.image_url,
                          COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'price_cents', a.price_cents) ORDER BY a.id)
                                      FROM menu_add_ons a WHERE a.menu_item_id = m.id AND a.is_available = TRUE), '[]'::jsonb) AS add_ons
                     FROM menu_items m WHERE m.is_available = TRUE ORDER BY m.category, m.id`),
@@ -86,23 +114,49 @@ function createApiRouter({ pool, io, config, metrics }) {
 
   router.get('/admin/menu', authenticate, requireAdmin, asyncRoute(async (req, res) => {
     const result = await pool.query(`SELECT id, name, description, category, price_cents,
-      is_vegetarian, is_available FROM menu_items ORDER BY id`);
+      is_vegetarian, is_available, image_url FROM menu_items ORDER BY id`);
     res.json({ menuItems: result.rows });
   }));
 
-  router.post('/admin/menu', authenticate, requireAdmin, asyncRoute(async (req, res) => {
-    const schema = z.object({
-      name: z.string().trim().min(1).max(100), description: z.string().trim().max(500).default(''),
-      category: z.enum(['Combos', 'Burgers & Wraps', 'Snacks', 'Drinks']),
-      priceCents: z.number().int().min(0).max(10000000), isVegetarian: z.boolean()
-    }).strict();
-    const parsed = schema.safeParse(req.body);
+  router.post('/admin/menu', authenticate, requireAdmin, imageUpload, asyncRoute(async (req, res) => {
+    const parsed = createMenuSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Request body is invalid.', details: parsed.error.flatten() } });
+    if (req.file && parsed.data.imageUrl) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Provide either an image upload or imageUrl, not both.' } });
     const { name, description, category, priceCents, isVegetarian } = parsed.data;
-    const result = await pool.query(`INSERT INTO menu_items (name, description, category, price_cents, is_vegetarian)
-      VALUES ($1, $2, $3, $4, $5) RETURNING id, name, description, category, price_cents, is_vegetarian, is_available`,
-    [name, description, category, priceCents, isVegetarian]);
-    res.status(201).json({ menuItem: result.rows[0] });
+    let storedImage;
+    if (req.file) {
+      inspectImage(req.file.buffer, req.file.mimetype);
+      storedImage = await menuImageStorage.store({ buffer: req.file.buffer, contentType: req.file.mimetype });
+    }
+    try {
+      const result = await pool.query(`INSERT INTO menu_items (name, description, category, price_cents, is_vegetarian, image_url)
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, description, category, price_cents, is_vegetarian, is_available, image_url`,
+      [name, description, category, priceCents, isVegetarian, storedImage?.url || parsed.data.imageUrl || null]);
+      return res.status(201).json({ menuItem: result.rows[0] });
+    } catch (error) {
+      if (storedImage) await menuImageStorage.remove(storedImage.key).catch(() => {});
+      throw error;
+    }
+  }));
+
+  router.post('/admin/menu/:id/image', authenticate, requireAdmin, imageUpload, asyncRoute(async (req, res) => {
+    if (!idSchema.safeParse(req.params.id).success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Menu item ID is invalid.' } });
+    if (!req.file) return res.status(400).json({ error: { code: 'INVALID_IMAGE', message: 'Choose an image file to upload.' } });
+    inspectImage(req.file.buffer, req.file.mimetype);
+    const storedImage = await menuImageStorage.store({ buffer: req.file.buffer, contentType: req.file.mimetype });
+    try {
+      const result = await pool.query(`UPDATE menu_items SET image_url = $1 WHERE id = $2
+        RETURNING id, name, description, category, price_cents, is_vegetarian, is_available, image_url`,
+      [storedImage.url, req.params.id]);
+      if (!result.rowCount) {
+        await menuImageStorage.remove(storedImage.key);
+        return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } });
+      }
+      return res.json({ menuItem: result.rows[0] });
+    } catch (error) {
+      await menuImageStorage.remove(storedImage.key).catch(() => {});
+      throw error;
+    }
   }));
 
   router.patch('/admin/menu/:id/availability', authenticate, requireAdmin, asyncRoute(async (req, res) => {

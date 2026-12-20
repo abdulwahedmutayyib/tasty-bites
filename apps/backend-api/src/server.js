@@ -6,6 +6,7 @@ const { createClient } = require('redis');
 const { Server } = require('socket.io');
 const { loadConfig } = require('./config');
 const { createApp } = require('./app');
+const { createLocalMenuImageStorage } = require('./services/menuImageStorage');
 
 async function main() {
   const config = loadConfig();
@@ -25,7 +26,8 @@ async function main() {
   io.on('connection', (socket) => {
     socket.on('error', () => socket.disconnect(true));
   });
-  const { app } = createApp({ pool, io, config });
+  const menuImageStorage = createLocalMenuImageStorage({ uploadDir: config.UPLOAD_DIR, publicBaseUrl: config.UPLOAD_PUBLIC_BASE_URL });
+  const { app } = createApp({ pool, io, config, menuImageStorage });
   server.on('request', app);
 
   server.listen(config.PORT, '0.0.0.0', () => process.stdout.write(`Tasty Bites API listening on port ${config.PORT}.\n`));

@@ -47,6 +47,12 @@ docker compose up -d prometheus grafana
 
 The customer site and admin panel are served through `http://localhost:8088` and `http://localhost:8088/admin/`. Prometheus is bound to `http://localhost:9090`, and Grafana to `http://localhost:3002`; all host bindings default to loopback. PostgreSQL and Redis have no published host ports. The API connects with the restricted `APP_DB_USER`, not the PostgreSQL bootstrap superuser. The schema is initialized when the database volume is first created. To start with a fresh local database, stop the stack and remove its `postgres_data` volume.
 
+Menu photos are stored in the persistent `menu_uploads` volume. For a database created before the image feature, apply the included additive migration once with `docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -v app_user="$APP_DB_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /migrations/20261220_add_menu_item_image_url.sql'` before starting the updated API.
+
+Admins can upload a JPEG, PNG or WebP at `POST /api/admin/menu/:id/image` using a multipart field named `image`, or set an HTTP(S) `imageUrl` when creating an item with `POST /api/admin/menu`. Local uploads are limited to 5 MB and are exposed as immutable `/uploads/menu/<uuid>.<ext>` URLs. The API storage adapter uses `UPLOAD_DIR` and `UPLOAD_PUBLIC_BASE_URL`; `.env.example` contains placeholders for a future AWS S3 adapter, which should use an IAM role or the AWS SDK credential chain rather than committed keys.
+
+To verify against a running local stack, set `MENU_IMAGE_TEST_ADMIN_TOKEN` to a valid admin JWT and `MENU_IMAGE_TEST_ITEM_ID` to an existing item, then run `pnpm check:image-upload` from `apps/backend-api`. The script targets loopback only and checks unauthorized, invalid-type, oversized, stored-image and database URL behavior.
+
 Set `CUSTOMER_API_BASE_URL` and `ADMIN_API_BASE_URL` before building only when serving a frontend separately from the same-origin Nginx proxy. These are public URLs and must not contain credentials.
 
 GitLab CI expects its standard protected registry variables plus protected deployment variables `KUBECONFIG_CONTENT`, `ANSIBLE_INVENTORY_CONTENT`, `ANSIBLE_VAULT_FILE` (a GitLab file-type variable containing an Ansible Vault-encrypted `vault.yml`) and `ANSIBLE_VAULT_PASSWORD_FILE` (a file-type variable containing the vault password). Production deployment is available only on protected semantic-version tags and requires manual approval.

@@ -3,10 +3,11 @@
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
+const path = require('node:path');
 const { collectDefaultMetrics, Counter, Histogram, Gauge } = require('prom-client');
 const { createApiRouter } = require('./routes/api');
 
-function createApp({ pool, io, config }) {
+function createApp({ pool, io, config, menuImageStorage }) {
   const app = express();
   const metrics = {
     requests: new Counter({ name: 'http_requests_total', help: 'HTTP requests', labelNames: ['method', 'route', 'status_code'] }),
@@ -52,6 +53,21 @@ function createApp({ pool, io, config }) {
       res.status(503).json({ status: 'unavailable', dependencies: { database: 'unavailable' } });
     }
   });
+  app.get('/uploads/menu/:filename', (req, res, next) => {
+    const filename = req.params.filename;
+    const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(jpg|png|webp)$/.exec(filename);
+    if (!match) return res.status(404).end();
+    const contentTypes = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+    res.set({
+      'Content-Type': contentTypes[match[2]],
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    return res.sendFile(path.basename(filename), { root: path.resolve(config.UPLOAD_DIR), dotfiles: 'deny' }, (error) => {
+      if (error && !res.headersSent) next(error);
+    });
+  });
   app.get('/metrics', async (req, res, next) => {
     try {
       const result = await pool.query("SELECT count(*)::integer AS count FROM orders WHERE status NOT IN ('DELIVERED', 'CANCELLED')");
@@ -60,12 +76,15 @@ function createApp({ pool, io, config }) {
       res.end(await require('prom-client').register.metrics());
     } catch (error) { next(error); }
   });
-  app.use('/api', createApiRouter({ pool, io, config, metrics }));
+  app.use('/api', createApiRouter({ pool, io, config, metrics, menuImageStorage }));
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
     if (error.type === 'entity.too.large') return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large.' } });
     if (error.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body must contain valid JSON.' } });
+    if (error.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: { code: 'UPLOAD_TOO_LARGE', message: 'Image uploads must be 5 MB or smaller.' } });
+    if (error instanceof require('multer').MulterError) return res.status(400).json({ error: { code: 'INVALID_UPLOAD', message: 'The multipart image upload is invalid.' } });
+    if (error.code === 'INVALID_IMAGE_TYPE' || error.code === 'INVALID_IMAGE') return res.status(400).json({ error: { code: error.code, message: error.message } });
     if (error.message === 'Origin not allowed') return res.status(403).json({ error: { code: 'CORS_REJECTED', message: 'Origin is not allowed.' } });
     const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500 ? error.status : 500;
     if (status >= 500) req.log?.error?.({ err: error }, 'Unhandled request error');

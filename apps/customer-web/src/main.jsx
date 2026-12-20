@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { io } from 'socket.io-client';
 import './styles.css';
+import './menu-images.css';
 
 const categories = ['All', 'Combos', 'Burgers & Wraps', 'Snacks', 'Drinks'];
 const offersFallback = [
@@ -16,6 +17,15 @@ async function api(path, options = {}) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error?.message || 'Something went wrong. Please try again.');
   return body;
+}
+
+function DishImage({ item, fallback }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [item.image_url]);
+  const imageUrl = item.image_url?.startsWith('/') ? `${apiBase}${item.image_url}` : item.image_url;
+  return imageUrl && !failed
+    ? <img className="dish-photo" src={imageUrl} alt={item.name} loading="lazy" onError={() => setFailed(true)} />
+    : <span className="dish-emoji" aria-hidden="true">{fallback}</span>;
 }
 
 function App() {
@@ -64,7 +74,7 @@ function App() {
       <section className="hero"><div className="hero-copy"><span className="eyebrow">MADE FRESH. SERVED HAPPY.</span><h1>A little joy<br />in <em>every bite.</em></h1><p>Big flavours, fresh ingredients, and the kind of food that makes your day.</p><a className="primary-link" href="#menu">Explore the menu <span>↓</span></a><div className="hero-trust"><span>⭐ 4.8 <small>from 2k+ foodies</small></span><span>🥬 Fresh daily</span><span>⚡ Quick delivery</span></div></div><div className="hero-art"><div className="sunburst"/><div className="food-emoji" aria-label="Burger">🍔</div><div className="floating-chip chip-one">✨ Fresh & happy</div><div className="floating-chip chip-two">Made with love ♡</div></div></section>
       <section className="offers-section"><div className="section-heading"><div><span className="eyebrow">A TREAT FROM US</span><h2>Good things <em>coming your way</em></h2></div><div className="carousel-arrows"><button onClick={() => setSlide((slide + offers.length - 1) % offers.length)} aria-label="Previous offer">←</button><button onClick={() => setSlide((slide + 1) % offers.length)} aria-label="Next offer">→</button></div></div><div className={`offer-card ${offers[slide]?.tone || 'gold'}`} onTouchStart={(event) => { window.offerTouchX = event.touches[0].clientX; }} onTouchEnd={(event) => { const delta = event.changedTouches[0].clientX - (window.offerTouchX || 0); if (Math.abs(delta) > 45) setSlide((slide + (delta < 0 ? 1 : offers.length - 1)) % offers.length); }}><div className="offer-sticker">%</div><div><span className="eyebrow">A LITTLE EXTRA LOVE</span><h3>{offers[slide]?.code || 'TASTY100'}</h3><p>{offers[slide]?.description}</p></div><button onClick={() => copyCode(offers[slide]?.code || 'TASTY100')}>Copy code <span>↗</span></button><div className="offer-dots">{offers.map((offer, i) => <button key={offer.code} aria-label={`Offer ${i + 1}`} className={i === slide ? 'active' : ''} onClick={() => setSlide(i)} />)}</div></div></section>
       <section id="menu" className="menu-section"><div className="section-heading menu-heading"><div><span className="eyebrow">THE GOOD STUFF</span><h2>What sounds <em>good today?</em></h2></div><div className="search"><span>⌕</span><input aria-label="Search menu" placeholder="Find your favourite…" value={search} onChange={(e) => setSearch(e.target.value)} /><kbd>⌘ K</kbd></div></div><div className="filters">{categories.map((item) => <button key={item} className={category === item ? 'selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
-        <div className="menu-grid">{visible.map((item, index) => <article className="dish-card" key={item.id}><div className={`dish-art art-${index % 6}`}><span className="dish-emoji">{item.category === 'Drinks' ? '🥤' : item.category === 'Snacks' ? '🍟' : item.name.toLowerCase().includes('wrap') ? '🌯' : item.category === 'Combos' ? '🍱' : '🍔'}</span><span className={`food-badge ${item.is_vegetarian ? 'veg' : 'nonveg'}`}><i />{item.is_vegetarian ? 'VEG' : 'NON-VEG'}</span><span className="heart">♡</span></div><div className="dish-info"><span className="dish-category">{item.category}</span><h3>{item.name}</h3><p>{item.description}</p><div className="dish-bottom"><b>{money(item.price_cents)}</b><button onClick={() => item.add_ons?.length ? setSelected(item) : addToCart(item)} aria-label={`Add ${item.name} to cart`}>+ <span>Add</span></button></div></div></article>)}</div>
+        <div className="menu-grid">{visible.map((item, index) => <article className="dish-card" key={item.id}><div className={`dish-art art-${index % 6}`}><DishImage item={item} fallback={item.category === 'Drinks' ? '🥤' : item.category === 'Snacks' ? '🍟' : item.name.toLowerCase().includes('wrap') ? '🌯' : item.category === 'Combos' ? '🍱' : '🍔'} /><span className={`food-badge ${item.is_vegetarian ? 'veg' : 'nonveg'}`}><i />{item.is_vegetarian ? 'VEG' : 'NON-VEG'}</span><span className="heart">♡</span></div><div className="dish-info"><span className="dish-category">{item.category}</span><h3>{item.name}</h3><p>{item.description}</p><div className="dish-bottom"><b>{money(item.price_cents)}</b><button onClick={() => item.add_ons?.length ? setSelected(item) : addToCart(item)} aria-label={`Add ${item.name} to cart`}>+ <span>Add</span></button></div></div></article>)}</div>
         {!visible.length && <div className="empty-state">Nothing on the menu matches that just yet. Try another search ✨</div>}
       </section>
     </main>

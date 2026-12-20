@@ -13,7 +13,13 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().min(1).default('tasty-bites-admin'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60000),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(100),
-  ORDER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20)
+  ORDER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
+  UPLOAD_DIR: z.string().min(1).default('/app/uploads/menu'),
+  UPLOAD_PUBLIC_BASE_URL: z.string().default('').refine((value) => {
+    if (!value) return true;
+    try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
+  }, 'UPLOAD_PUBLIC_BASE_URL must be an HTTP(S) URL when set.'),
+  UPLOAD_STORAGE: z.enum(['local']).default('local')
 });
 
 function loadConfig(env = process.env) {

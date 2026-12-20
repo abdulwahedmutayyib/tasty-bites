@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
   price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
   is_vegetarian BOOLEAN NOT NULL DEFAULT TRUE,
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
+  image_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (name)
 );
