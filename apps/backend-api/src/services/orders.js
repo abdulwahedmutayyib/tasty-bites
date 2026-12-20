@@ -2,9 +2,28 @@
 
 const { z } = require('zod');
 
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const dLat = radians(lat2 - lat1);
+  const dLng = radians(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371.0088 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function deliveryQuote(distanceKm, rateCentsPerKm) {
+  return distanceKm <= 2 ? { deliveryMode: 'FREE_LOCAL', deliveryFeeCents: 0 } : {
+    deliveryMode: 'RAPIDO', deliveryFeeCents: Math.ceil(distanceKm * rateCentsPerKm)
+  };
+}
+
 const orderSchema = z.object({
   customerName: z.string().trim().min(1).max(100),
   customerPhone: z.string().trim().regex(/^\+?[0-9]{8,15}$/),
+  branchId: z.number().int().positive(),
+  customerLat: z.number().finite().min(-90).max(90),
+  customerLng: z.number().finite().min(-180).max(180),
+  customerAddress: z.string().trim().min(5).max(500),
+  paymentMethod: z.enum(['UPI', 'CARD']),
   items: z.array(z.object({
     menuItemId: z.number().int().positive(),
     quantity: z.number().int().min(1).max(20),
@@ -41,7 +60,7 @@ async function loadApplicableOffer(db, code, subtotal) {
   return { offer, discount: calculateDiscount(offer, subtotal) };
 }
 
-async function createOrder(pool, payload) {
+async function createOrder(pool, payload, options = {}) {
   const parsed = orderSchema.safeParse(payload);
   if (!parsed.success) {
     const error = new Error('Request body is invalid.');
@@ -54,10 +73,16 @@ async function createOrder(pool, payload) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const branchResult = await client.query('SELECT id, lat, lng, address FROM branches WHERE id = $1 AND is_active = TRUE', [input.branchId]);
+    if (!branchResult.rowCount) { const error = new Error('Selected branch is unavailable.'); error.status = 422; error.code = 'BRANCH_UNAVAILABLE'; throw error; }
+    const branch = branchResult.rows[0];
+    const distanceKm = haversineKm(Number(branch.lat), Number(branch.lng), input.customerLat, input.customerLng);
+    const quote = deliveryQuote(distanceKm, options.deliveryRateCentsPerKm ?? 0);
     const ids = input.items.map((item) => item.menuItemId);
     const menuResult = await client.query(
-      `SELECT id, name, price_cents FROM menu_items
-        WHERE id = ANY($1::bigint[]) AND is_available = TRUE FOR SHARE`, [ids]
+      `SELECT m.id, m.name, COALESCE(bm.price_override_cents, m.price_cents) AS price_cents
+         FROM menu_items m JOIN branch_menu_items bm ON bm.menu_item_id = m.id AND bm.branch_id = $2 AND bm.is_available
+        WHERE m.id = ANY($1::bigint[]) AND m.is_available = TRUE FOR SHARE OF m`, [ids, input.branchId]
     );
     const menus = new Map(menuResult.rows.map((row) => [String(row.id), row]));
     if (menus.size !== new Set(ids.map(String)).size) {
@@ -111,13 +136,19 @@ async function createOrder(pool, payload) {
     }
 
     const { offer, discount } = await loadApplicableOffer(client, input.promoCode, subtotal);
+    const total = subtotal - discount + quote.deliveryFeeCents;
     const orderResult = await client.query(
-      `INSERT INTO orders (customer_name, customer_phone, promo_code, subtotal_cents, discount_cents, total_cents)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at`,
-      [input.customerName, input.customerPhone, offer?.code ?? null, subtotal, discount, subtotal - discount]
+      `INSERT INTO orders (customer_name, customer_phone, promo_code, subtotal_cents, discount_cents, total_cents,
+         status, branch_id, customer_lat, customer_lng, customer_address, distance_km, delivery_fee_cents, delivery_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,'PENDING_PAYMENT',$7,$8,$9,$10,$11,$12,$13)
+       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at, branch_id, distance_km, delivery_fee_cents, delivery_mode`,
+      [input.customerName, input.customerPhone, offer?.code ?? null, subtotal, discount, total, input.branchId,
+        input.customerLat, input.customerLng, input.customerAddress, distanceKm.toFixed(3), quote.deliveryFeeCents, quote.deliveryMode]
     );
     const order = orderResult.rows[0];
+    const gatewayOrder = options.paymentGateway ? await options.paymentGateway.createOrder({ amountCents: total, receipt: `order-${order.id}` }) : { id: `mock_${order.id}` };
+    const payment = await client.query(`INSERT INTO payments (order_id, gateway_order_id, method, amount_cents, status)
+      VALUES ($1,$2,$3,$4,'PENDING') RETURNING id, gateway_order_id, method, amount_cents, status`, [order.id, gatewayOrder.id, input.paymentMethod, total]);
     for (const line of lines) {
       await client.query(
         `INSERT INTO order_items (order_id, menu_item_id, item_name, quantity, unit_price_cents, add_ons)
@@ -127,7 +158,7 @@ async function createOrder(pool, payload) {
       );
     }
     await client.query('COMMIT');
-    return order;
+    return { ...order, payment: payment.rows[0] };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -136,4 +167,4 @@ async function createOrder(pool, payload) {
   }
 }
 
-module.exports = { orderSchema, calculateDiscount, loadApplicableOffer, createOrder };
+module.exports = { orderSchema, calculateDiscount, loadApplicableOffer, createOrder, haversineKm, deliveryQuote };

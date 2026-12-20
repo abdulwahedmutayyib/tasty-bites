@@ -42,9 +42,26 @@ test:
   extends: .node-pnpm
   stage: test
   script:
-    - cd "$CI_PROJECT_DIR/apps/backend-api" && pnpm install --frozen-lockfile && pnpm check
+    - cd "$CI_PROJECT_DIR/apps/backend-api" && pnpm install --frozen-lockfile && pnpm check && pnpm test
     - cd "$CI_PROJECT_DIR/apps/customer-web" && pnpm install --frozen-lockfile && pnpm build
     - cd "$CI_PROJECT_DIR/apps/admin-panel" && pnpm install --frozen-lockfile && pnpm build
+
+schema-validation:
+  stage: test
+  image: postgres:17.12-alpine3.24
+  services:
+    - name: postgres:17.12-alpine3.24
+      alias: db
+  variables:
+    POSTGRES_DB: tasty_bites_ci
+    POSTGRES_USER: tasty_bites_ci
+    POSTGRES_PASSWORD: ci-only-schema-password
+    PGHOST: db
+  script:
+    - until pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do sleep 1; done
+    - psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f apps/backend-api/schema.sql
+    - psql -v ON_ERROR_STOP=1 -v app_user="$POSTGRES_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f apps/backend-api/migrations/20261221_multi_branch_platform.sql
+    - psql -v ON_ERROR_STOP=1 -v app_user="$POSTGRES_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f apps/backend-api/migrations/20261221_multi_branch_platform.sql
 
 build-and-push:
   stage: build-and-push

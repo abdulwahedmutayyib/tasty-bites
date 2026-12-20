@@ -86,6 +86,19 @@ test('menu image routes authenticate, validate and safely serve stored files', a
   assert.match(stored.headers.get('x-content-type-options'), /nosniff/i);
   assert.equal((await stored.arrayBuffer()).byteLength, png.length);
 
+  let latestImageUrl = updated.image_url;
+  for (const [filename, type, bytes] of [
+    ['valid.jpg', 'image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xd9])],
+    ['valid.webp', 'image/webp', Buffer.from('RIFF0000WEBP', 'ascii')]
+  ]) {
+    const valid = await upload(bytes, filename, type);
+    assert.equal(valid.status, 200);
+    const saved = await valid.json();
+    latestImageUrl = saved.menuItem.image_url;
+    assert.match(saved.menuItem.image_url, new RegExp(`\\.${filename.endsWith('.jpg') ? 'jpg' : 'webp'}$`));
+    assert.equal((await fetch(new URL(saved.menuItem.image_url, baseUrl))).status, 200);
+  }
+
   const menu = await fetch(`${baseUrl}/api/admin/menu`, { headers: { Authorization: `Bearer ${token}` } });
-  assert.equal((await menu.json()).menuItems[0].image_url, updated.image_url);
+  assert.equal((await menu.json()).menuItems[0].image_url, latestImageUrl);
 });

@@ -20,3 +20,21 @@ groups:
         annotations:
           summary: Tasty Bites API 5xx rate is elevated
           description: More than five percent of API requests have returned a 5xx status over the last five minutes.
+
+      - alert: TastyBitesPaymentWebhookFailures
+        expr: sum(rate(payment_webhook_outcomes_total{outcome=~"FAILED|INVALID_SIGNATURE"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Payment webhook failures observed
+          description: Check webhook signatures and gateway delivery for Tasty Bites.
+
+      - alert: TastyBitesDeliveryBookingFailures
+        expr: sum(rate(delivery_booking_outcomes_total{status="FAILED"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Delivery booking failures observed
+          description: Rapido or the configured aggregator is failing to create delivery bookings.

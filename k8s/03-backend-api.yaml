@@ -62,6 +62,26 @@ spec:
                 secretKeyRef:
                   name: tasty-bites-secrets
                   key: JWT_SECRET
+            - name: PAYMENT_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: tasty-bites-secrets
+                  key: PAYMENT_WEBHOOK_SECRET
+            - name: RAZORPAY_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: tasty-bites-secrets
+                  key: RAZORPAY_KEY_ID
+            - name: RAZORPAY_KEY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: tasty-bites-secrets
+                  key: RAZORPAY_KEY_SECRET
+            - name: RAPIDO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tasty-bites-secrets
+                  key: RAPIDO_API_KEY
           resources:
             requests:
               cpu: 100m

@@ -15,6 +15,13 @@ data:
   UPLOAD_STORAGE: local
   UPLOAD_DIR: /app/uploads/menu
   UPLOAD_PUBLIC_BASE_URL: ""
+  DELIVERY_RATE_CENTS_PER_KM: "2500"
+  PAYMENT_MODE: mock
+  DELIVERY_PROVIDER: mock
+  RAPIDO_API_BASE_URL: ""
+  S3_BUCKET: ""
+  S3_REGION: ""
+  # PAYMENT_WEBHOOK_SECRET, Razorpay keys, and Rapido API keys come from Secret.
   # Leave the object-storage values empty for the PVC-backed local adapter.
   AWS_REGION: ""
   AWS_S3_BUCKET: ""

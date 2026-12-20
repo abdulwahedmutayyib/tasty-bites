@@ -21,10 +21,15 @@ function authenticateToken(config) {
 }
 
 function requireAdmin(req, res, next) {
-  if (req.auth?.role !== 'ADMIN') {
+  if (!['ADMIN', 'BRANCH_ADMIN'].includes(req.auth?.role)) {
     return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Administrator access required.' } });
   }
   return next();
 }
 
-module.exports = { authenticateToken, requireAdmin };
+function requireMasterAdmin(req, res, next) {
+  if (req.auth?.role !== 'ADMIN') return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Master administrator access required.' } });
+  return next();
+}
+
+module.exports = { authenticateToken, requireAdmin, requireMasterAdmin };

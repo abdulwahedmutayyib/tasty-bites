@@ -19,7 +19,17 @@ const envSchema = z.object({
     if (!value) return true;
     try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
   }, 'UPLOAD_PUBLIC_BASE_URL must be an HTTP(S) URL when set.'),
-  UPLOAD_STORAGE: z.enum(['local']).default('local')
+  UPLOAD_STORAGE: z.enum(['local']).default('local'),
+  DELIVERY_RATE_CENTS_PER_KM: z.coerce.number().int().min(0).default(2500),
+  PAYMENT_MODE: z.enum(['mock', 'razorpay']).default('mock'),
+  RAZORPAY_KEY_ID: z.string().default(''),
+  RAZORPAY_KEY_SECRET: z.string().default(''),
+  PAYMENT_WEBHOOK_SECRET: z.string().default('local-mock-webhook-secret-change-me'),
+  DELIVERY_PROVIDER: z.enum(['mock', 'rapido']).default('mock'),
+  RAPIDO_API_KEY: z.string().default(''),
+  RAPIDO_API_BASE_URL: z.string().default(''),
+  S3_BUCKET: z.string().default(''),
+  S3_REGION: z.string().default('')
 });
 
 function loadConfig(env = process.env) {
