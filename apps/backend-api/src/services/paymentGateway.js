@@ -13,6 +13,14 @@ function createPaymentGateway(config) {
       });
       if (!response.ok) throw new Error('Payment provider could not create an order.');
       return response.json();
+    },
+    async getOrderPayments(orderId) {
+      if (config.PAYMENT_MODE !== 'razorpay' || !config.RAZORPAY_KEY_ID || !config.RAZORPAY_KEY_SECRET) throw new Error('Razorpay verification is unavailable.');
+      const response = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}/payments`, {
+        headers: { Authorization: `Basic ${Buffer.from(`${config.RAZORPAY_KEY_ID}:${config.RAZORPAY_KEY_SECRET}`).toString('base64')}` }
+      });
+      if (!response.ok) throw new Error('Payment provider could not verify this payment.');
+      return response.json();
     }
   };
 }

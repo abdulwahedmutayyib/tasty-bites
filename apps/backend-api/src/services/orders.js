@@ -81,8 +81,9 @@ async function createOrder(pool, payload, options = {}) {
     const ids = input.items.map((item) => item.menuItemId);
     const menuResult = await client.query(
       `SELECT m.id, m.name, COALESCE(bm.price_override_cents, m.price_cents) AS price_cents
-         FROM menu_items m JOIN branch_menu_items bm ON bm.menu_item_id = m.id AND bm.branch_id = $2 AND bm.is_available
-        WHERE m.id = ANY($1::bigint[]) AND m.is_available = TRUE FOR SHARE OF m`, [ids, input.branchId]
+         FROM menu_items m LEFT JOIN branch_menu_items bm ON bm.menu_item_id = m.id AND bm.branch_id = $2
+        WHERE m.id = ANY($1::bigint[]) AND (m.is_global OR bm.branch_id IS NOT NULL)
+          AND COALESCE(bm.is_available,m.is_available)=TRUE FOR SHARE OF m`, [ids, input.branchId]
     );
     const menus = new Map(menuResult.rows.map((row) => [String(row.id), row]));
     if (menus.size !== new Set(ids.map(String)).size) {

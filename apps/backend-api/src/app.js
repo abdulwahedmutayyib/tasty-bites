@@ -28,7 +28,7 @@ function createApp({ pool, io, config, menuImageStorage }) {
       if (!origin || config.corsOrigins.includes(origin)) return callback(null, true);
       return callback(new Error('Origin not allowed'));
     },
-    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     maxAge: 600
   }));
@@ -82,8 +82,8 @@ function createApp({ pool, io, config, menuImageStorage }) {
   });
   const { createDeliveryProvider } = require('./services/deliveryProvider');
   const { createPaymentGateway } = require('./services/paymentGateway');
-  config.deliveryProvider = createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, baseUrl: config.RAPIDO_API_BASE_URL });
-  config.paymentGateway = createPaymentGateway(config);
+  config.deliveryProvider ||= createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, baseUrl: config.RAPIDO_API_BASE_URL });
+  config.paymentGateway ||= createPaymentGateway(config);
   app.use('/api', createApiRouter({ pool, io, config, metrics, menuImageStorage }));
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
   app.use((error, req, res, next) => {

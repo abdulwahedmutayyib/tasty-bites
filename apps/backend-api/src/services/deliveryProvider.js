@@ -10,8 +10,8 @@ function createDeliveryProvider({ mode = 'mock', apiKey = '', baseUrl = '' } = {
     return response.status === 204 ? {} : response.json();
   }
   return {
-    async createBooking({ pickup, drop }) {
-      if (mode === 'rapido') { const data = await request('/bookings', { method: 'POST', body: JSON.stringify({ pickup, drop }) }); return { externalBookingId: data.id, status: data.status || 'CREATED', riderName: data.rider?.name || null, riderPhone: data.rider?.phone || null, trackingUrl: data.trackingUrl || null }; }
+    async createBooking({ pickup, drop, idempotencyKey }) {
+      if (mode === 'rapido') { const data = await request('/bookings', { method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}, body: JSON.stringify({ pickup, drop }) }); return { externalBookingId: data.id, status: data.status || 'CREATED', riderName: data.rider?.name || null, riderPhone: data.rider?.phone || null, trackingUrl: data.trackingUrl || null }; }
       const id = `mock-${randomUUID()}`;
       return { externalBookingId: id, status: 'CREATED', riderName: 'Mock Rider', riderPhone: '+910000000000', trackingUrl: `https://tracking.example.invalid/${id}`, pickup, drop };
     },

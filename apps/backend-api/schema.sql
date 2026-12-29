@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (role IN ('CUSTOMER', 'ADMIN', 'BRANCH_ADMIN')),
   branch_id BIGINT,
+  password_hash TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
   dietary_type TEXT NOT NULL DEFAULT 'VEG' CHECK (dietary_type IN ('VEG', 'NON_VEG')),
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
   image_url TEXT,
+  is_global BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (name)
 );
@@ -36,10 +38,14 @@ CREATE TABLE IF NOT EXISTS offers (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   code TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL,
+  label TEXT,
   discount_type TEXT NOT NULL CHECK (discount_type IN ('FIXED', 'PERCENT')),
   discount_value INTEGER NOT NULL CHECK (discount_value > 0),
   minimum_subtotal_cents INTEGER NOT NULL DEFAULT 0 CHECK (minimum_subtotal_cents >= 0),
   maximum_discount_cents INTEGER CHECK (maximum_discount_cents IS NULL OR maximum_discount_cents >= 0),
+  menu_item_id BIGINT REFERENCES menu_items(id) ON DELETE CASCADE,
+  category TEXT,
+  branch_id BIGINT,
   starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ends_at TIMESTAMPTZ,
   is_active BOOLEAN NOT NULL DEFAULT TRUE
@@ -90,6 +96,9 @@ CREATE TABLE IF NOT EXISTS branches (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 DO $$ BEGIN
+  ALTER TABLE offers ADD CONSTRAINT offers_branch_id_fk FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
   ALTER TABLE orders ADD CONSTRAINT orders_branch_id_fk FOREIGN KEY (branch_id) REFERENCES branches(id);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
@@ -115,6 +124,14 @@ CREATE TABLE IF NOT EXISTS payments (
   amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS payment_webhook_events (
+  event_id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('PAID', 'FAILED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(payment_id, event_type)
 );
 CREATE TABLE IF NOT EXISTS deliveries (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -145,6 +162,8 @@ ON CONFLICT (name) DO NOTHING;
 INSERT INTO branch_menu_items (branch_id, menu_item_id)
 SELECT b.id, m.id FROM branches b CROSS JOIN menu_items m WHERE b.name LIKE 'Tasty Bites % (Sample)'
 ON CONFLICT (branch_id, menu_item_id) DO NOTHING;
+UPDATE menu_items m SET is_global = FALSE
+WHERE EXISTS (SELECT 1 FROM branch_menu_items bm WHERE bm.menu_item_id = m.id);
 
 INSERT INTO menu_add_ons (menu_item_id, name, price_cents)
 SELECT id, 'Extra cheese', 1500 FROM menu_items WHERE name = 'Garden Crunch Burger'
