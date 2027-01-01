@@ -47,6 +47,28 @@ docker compose up -d prometheus grafana
 
 The customer site and admin panel are served through `http://localhost:8088` and `http://localhost:8088/admin/`. Prometheus is bound to `http://localhost:9090`, and Grafana to `http://localhost:3002`; all host bindings default to loopback. PostgreSQL and Redis have no published host ports. The API connects with the restricted `APP_DB_USER`, not the PostgreSQL bootstrap superuser. The schema is initialized when the database volume is first created. To start with a fresh local database, stop the stack and remove its `postgres_data` volume.
 
+### Playwright end-to-end tests
+
+The E2E suite targets the running Compose services through NGINX and queries PostgreSQL with `docker compose exec`; it does not start a separate test server or publish database ports. Set a non-empty `RAPIDO_WEBHOOK_SECRET` in `.env` so the suite can sign its mock webhook, then build and start the full application stack:
+
+```sh
+docker compose up --build -d postgres redis backend-api customer-web admin-panel nginx
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+Override the public base URLs when the stack uses different hostnames or ports:
+
+```sh
+E2E_CUSTOMER_BASE_URL=http://127.0.0.1:8088 \
+E2E_ADMIN_BASE_URL=http://127.0.0.1:8088/admin/ \
+E2E_API_BASE_URL=http://127.0.0.1:8088 \
+npm run test:e2e
+```
+
+The suite reads `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, and `RAPIDO_WEBHOOK_SECRET` from the root `.env`. It creates uniquely identified orders and removes their rows after the run. Docker must be available to the test process. `npm run test:all` runs E2E first, followed by the existing backend and customer-web Node test suites.
+
 Menu photos are stored in the persistent `menu_uploads` volume. For a database created before the image feature, apply the included additive migration once with `docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -v app_user="$APP_DB_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /migrations/20261220_add_menu_item_image_url.sql'` before starting the updated API.
 
 Admins can upload a JPEG, PNG or WebP at `POST /api/admin/menu/:id/image` using a multipart field named `image`, or set an HTTP(S) `imageUrl` when creating an item with `POST /api/admin/menu`. Local uploads are limited to 5 MB and are exposed as immutable `/uploads/menu/<uuid>.<ext>` URLs. The API storage adapter uses `UPLOAD_DIR` and `UPLOAD_PUBLIC_BASE_URL`; `.env.example` contains placeholders for a future AWS S3 adapter, which should use an IAM role or the AWS SDK credential chain rather than committed keys.

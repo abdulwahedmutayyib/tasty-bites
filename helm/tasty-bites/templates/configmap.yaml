@@ -16,3 +16,9 @@ data:
   UPLOAD_STORAGE: local
   UPLOAD_DIR: {{ .Values.backend.uploadDir | quote }}
   UPLOAD_PUBLIC_BASE_URL: {{ .Values.backend.uploadPublicBaseUrl | quote }}
+  DELIVERY_RATE_CENTS_PER_KM: {{ .Values.backend.deliveryRateCentsPerKm | quote }}
+  PAYMENT_MODE: {{ .Values.backend.paymentMode | quote }}
+  DELIVERY_PROVIDER: {{ .Values.backend.deliveryProvider | quote }}
+  RAPIDO_API_BASE_URL: {{ .Values.backend.rapidoApiBaseUrl | quote }}
+  S3_BUCKET: {{ .Values.backend.s3Bucket | quote }}
+  S3_REGION: {{ .Values.backend.s3Region | quote }}

@@ -11,6 +11,12 @@ backend:
   storageClassName: ""
   uploadDir: /app/uploads/menu
   uploadPublicBaseUrl: ""
+  deliveryRateCentsPerKm: 2500
+  paymentMode: mock
+  deliveryProvider: mock
+  rapidoApiBaseUrl: ""
+  s3Bucket: ""
+  s3Region: ""
 customerWeb:
   replicas: 2
 adminPanel:

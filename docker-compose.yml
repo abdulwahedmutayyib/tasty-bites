@@ -62,6 +62,16 @@ services:
       ORDER_RATE_LIMIT_MAX: ${ORDER_RATE_LIMIT_MAX:-20}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads/menu}
       UPLOAD_PUBLIC_BASE_URL: ${UPLOAD_PUBLIC_BASE_URL:-}
+      DELIVERY_RATE_CENTS_PER_KM: ${DELIVERY_RATE_CENTS_PER_KM:-2500}
+      PAYMENT_MODE: ${PAYMENT_MODE:-mock}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-local-mock-webhook-secret-change-me}
+      DELIVERY_PROVIDER: ${DELIVERY_PROVIDER:-mock}
+      RAPIDO_API_KEY: ${RAPIDO_API_KEY:-}
+      RAPIDO_API_BASE_URL: ${RAPIDO_API_BASE_URL:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

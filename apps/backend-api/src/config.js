@@ -19,7 +19,21 @@ const envSchema = z.object({
     if (!value) return true;
     try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
   }, 'UPLOAD_PUBLIC_BASE_URL must be an HTTP(S) URL when set.'),
-  UPLOAD_STORAGE: z.enum(['local']).default('local')
+  UPLOAD_STORAGE: z.enum(['local']).default('local'),
+  DELIVERY_RATE_CENTS_PER_KM: z.coerce.number().int().min(0).default(2500),
+  EXTRA_KM_RATE_CENTS: z.coerce.number().int().min(0).default(2500),
+  RAPIDO_BASE_SURCHARGE_CENTS: z.coerce.number().int().min(0).default(0),
+  PAYMENT_MODE: z.enum(['mock', 'razorpay']).default('mock'),
+  RAZORPAY_KEY_ID: z.string().default(''),
+  RAZORPAY_KEY_SECRET: z.string().default(''),
+  PAYMENT_WEBHOOK_SECRET: z.string().default(''),
+  DELIVERY_PROVIDER: z.enum(['mock', 'rapido']).default('mock'),
+  RAPIDO_API_KEY: z.string().default(''),
+  RAPIDO_API_TOKEN: z.string().default(''),
+  RAPIDO_API_BASE_URL: z.string().default(''),
+  RAPIDO_WEBHOOK_SECRET: z.string().default(''),
+  S3_BUCKET: z.string().default(''),
+  S3_REGION: z.string().default('')
 });
 
 function loadConfig(env = process.env) {
@@ -29,6 +43,12 @@ function loadConfig(env = process.env) {
     throw new Error(`Invalid or missing environment configuration: ${names}`);
   }
   const config = parsed.data;
+  if (config.NODE_ENV === 'production') {
+    const placeholder = (value) => !value || /change[-_ ]?me|placeholder|example|local[-_ ]mock|your[-_ ]|^test(?:[-_ ].*)?$|^dummy(?:[-_ ].*)?$|^secret$/i.test(value);
+    const missing = ['PAYMENT_WEBHOOK_SECRET', 'RAZORPAY_KEY_SECRET'].filter((key) => placeholder(config[key]));
+    if (config.DELIVERY_PROVIDER === 'rapido' && placeholder(config.RAPIDO_WEBHOOK_SECRET)) missing.push('RAPIDO_WEBHOOK_SECRET');
+    if (missing.length) throw new Error(`Production payment secrets are missing or placeholders: ${missing.join(', ')}`);
+  }
   const corsOrigins = config.CORS_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean);
   if (corsOrigins.some((origin) => origin === '*' || !/^https?:\/\//.test(origin))) {
     throw new Error('CORS_ORIGINS must contain explicit HTTP(S) origins and cannot contain wildcards');
