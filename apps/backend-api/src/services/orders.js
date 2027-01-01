@@ -10,10 +10,10 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 6371.0088 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function deliveryQuote(distanceKm, rateCentsPerKm) {
-  return distanceKm <= 2 ? { deliveryMode: 'FREE_LOCAL', deliveryFeeCents: 0 } : {
-    deliveryMode: 'RAPIDO', deliveryFeeCents: Math.ceil(distanceKm * rateCentsPerKm)
-  };
+function deliveryQuote(distanceKm, rateCentsPerKm, baseSurchargeCents = 0) {
+  const extraRideFareCents = distanceKm <= 2 ? 0 : Math.ceil((distanceKm - 2) * rateCentsPerKm) + baseSurchargeCents;
+  return { deliveryMode: distanceKm <= 2 ? 'FREE_LOCAL' : 'RAPIDO', deliveryFeeCents: 0,
+    baseDeliveryFeeCents: 0, extraRideFareCents, billableKm: Math.max(0, distanceKm - 2) };
 }
 
 const orderSchema = z.object({
@@ -23,6 +23,10 @@ const orderSchema = z.object({
   customerLat: z.number().finite().min(-90).max(90),
   customerLng: z.number().finite().min(-180).max(180),
   customerAddress: z.string().trim().min(5).max(500),
+  recipientName: z.string().trim().min(1).max(100).optional(),
+  recipientPhone: z.string().trim().regex(/^\+?[0-9]{8,15}$/).optional(),
+  locationSource: z.enum(['CURRENT_LOCATION', 'MAP_PICK', 'MANUAL']).default('MANUAL'),
+  supersedesOrderId: z.number().int().positive().optional(),
   paymentMethod: z.enum(['UPI', 'CARD']),
   items: z.array(z.object({
     menuItemId: z.number().int().positive(),
@@ -73,11 +77,19 @@ async function createOrder(pool, payload, options = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (input.supersedesOrderId) {
+      const stale = await client.query('SELECT status,customer_phone FROM orders WHERE id=$1 FOR UPDATE', [input.supersedesOrderId]);
+      if (!stale.rowCount || stale.rows[0].customer_phone !== input.customerPhone || stale.rows[0].status !== 'PENDING_PAYMENT') {
+        const error = new Error('The pending order can no longer be replaced. Please refresh your order status.'); error.status = 409; error.code = 'ORDER_REPLACEMENT_CONFLICT'; throw error;
+      }
+      await client.query("UPDATE payments SET status='FAILED',updated_at=now() WHERE order_id=$1 AND status='PENDING'", [input.supersedesOrderId]);
+      await client.query("UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=$1 AND status='PENDING_PAYMENT'", [input.supersedesOrderId]);
+    }
     const branchResult = await client.query('SELECT id, lat, lng, address FROM branches WHERE id = $1 AND is_active = TRUE', [input.branchId]);
     if (!branchResult.rowCount) { const error = new Error('Selected branch is unavailable.'); error.status = 422; error.code = 'BRANCH_UNAVAILABLE'; throw error; }
     const branch = branchResult.rows[0];
     const distanceKm = haversineKm(Number(branch.lat), Number(branch.lng), input.customerLat, input.customerLng);
-    const quote = deliveryQuote(distanceKm, options.deliveryRateCentsPerKm ?? 0);
+    const quote = deliveryQuote(distanceKm, options.extraKmRateCents ?? options.deliveryRateCentsPerKm ?? 0, options.rapidoBaseSurchargeCents ?? 0);
     const ids = input.items.map((item) => item.menuItemId);
     const menuResult = await client.query(
       `SELECT m.id, m.name, COALESCE(bm.price_override_cents, m.price_cents) AS price_cents
@@ -137,14 +149,15 @@ async function createOrder(pool, payload, options = {}) {
     }
 
     const { offer, discount } = await loadApplicableOffer(client, input.promoCode, subtotal);
-    const total = subtotal - discount + quote.deliveryFeeCents;
+    const total = subtotal - discount + quote.baseDeliveryFeeCents + quote.extraRideFareCents;
     const orderResult = await client.query(
-      `INSERT INTO orders (customer_name, customer_phone, promo_code, subtotal_cents, discount_cents, total_cents,
-         status, branch_id, customer_lat, customer_lng, customer_address, distance_km, delivery_fee_cents, delivery_mode)
-       VALUES ($1,$2,$3,$4,$5,$6,'PENDING_PAYMENT',$7,$8,$9,$10,$11,$12,$13)
-       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at, branch_id, distance_km, delivery_fee_cents, delivery_mode`,
-      [input.customerName, input.customerPhone, offer?.code ?? null, subtotal, discount, total, input.branchId,
-        input.customerLat, input.customerLng, input.customerAddress, distanceKm.toFixed(3), quote.deliveryFeeCents, quote.deliveryMode]
+      `INSERT INTO orders (customer_name, customer_phone, recipient_name, recipient_phone, location_source, promo_code, subtotal_cents, discount_cents, total_cents,
+         status, branch_id, customer_lat, customer_lng, customer_address, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING_PAYMENT',$10,$11,$12,$13,$14,$15,$16,$17,$18)
+       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at, branch_id, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode`,
+      [input.customerName, input.customerPhone, input.recipientName || input.customerName, input.recipientPhone || input.customerPhone, input.locationSource,
+        offer?.code ?? null, subtotal, discount, total, input.branchId, input.customerLat, input.customerLng, input.customerAddress, distanceKm.toFixed(6), quote.deliveryFeeCents,
+        quote.baseDeliveryFeeCents, quote.extraRideFareCents, quote.deliveryMode]
     );
     const order = orderResult.rows[0];
     const gatewayOrder = options.paymentGateway ? await options.paymentGateway.createOrder({ amountCents: total, receipt: `order-${order.id}` }) : { id: `mock_${order.id}` };

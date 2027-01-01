@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS orders (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   customer_name TEXT NOT NULL,
   customer_phone TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  recipient_phone TEXT NOT NULL,
+  location_source TEXT NOT NULL DEFAULT 'MANUAL' CHECK (location_source IN ('CURRENT_LOCATION','MAP_PICK','MANUAL')),
   status TEXT NOT NULL DEFAULT 'PLACED' CHECK (status IN ('PLACED', 'PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')),
   branch_id BIGINT,
   customer_lat DOUBLE PRECISION,
@@ -62,6 +65,9 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_address TEXT,
   distance_km NUMERIC(8,3) CHECK (distance_km IS NULL OR distance_km >= 0),
   delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0),
+  base_delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (base_delivery_fee_cents >= 0),
+  extra_ride_fare_cents INTEGER NOT NULL DEFAULT 0 CHECK (extra_ride_fare_cents >= 0),
+  delivered_at TIMESTAMPTZ,
   delivery_mode TEXT CHECK (delivery_mode IS NULL OR delivery_mode IN ('FREE_LOCAL', 'RAPIDO')),
   promo_code TEXT REFERENCES offers(code),
   subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
@@ -69,7 +75,7 @@ CREATE TABLE IF NOT EXISTS orders (
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT orders_total_check CHECK (total_cents = subtotal_cents - discount_cents + delivery_fee_cents)
+  CONSTRAINT orders_total_check CHECK (total_cents = subtotal_cents - discount_cents + base_delivery_fee_cents + extra_ride_fare_cents)
 );
 
 CREATE TABLE IF NOT EXISTS order_items (
@@ -142,8 +148,16 @@ CREATE TABLE IF NOT EXISTS deliveries (
   rider_phone TEXT,
   tracking_url TEXT,
   status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CREATED', 'ASSIGNED', 'PICKED_UP', 'DELIVERED', 'CANCELLED', 'FAILED')),
+  attention_required BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS delivery_webhook_events (
+  event_id TEXT PRIMARY KEY,
+  external_booking_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(external_booking_id,status)
 );
 
 INSERT INTO menu_items (name, description, category, price_cents, is_vegetarian, dietary_type)

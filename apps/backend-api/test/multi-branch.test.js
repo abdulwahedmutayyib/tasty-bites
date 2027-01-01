@@ -16,8 +16,14 @@ test('distance pricing keeps 1.9 and 2.0 km free and charges Rapido at 2.1 km', 
   for (const distance of [1.9, 2.0, 2.1]) {
     const measured = haversineKm(origin.lat, origin.lng, point(distance).lat, point(distance).lng);
     const quote = deliveryQuote(measured, 2500);
-    if (distance <= 2) assert.deepEqual(quote, { deliveryMode: 'FREE_LOCAL', deliveryFeeCents: 0 });
-    else { assert.equal(quote.deliveryMode, 'RAPIDO'); assert.ok(quote.deliveryFeeCents > 0); }
+    const isFree = distance <= 2;
+    assert.deepEqual(quote, {
+      deliveryMode: isFree ? 'FREE_LOCAL' : 'RAPIDO',
+      deliveryFeeCents: 0,
+      baseDeliveryFeeCents: 0,
+      extraRideFareCents: isFree ? 0 : Math.ceil((measured - 2) * 2500),
+      billableKm: isFree ? 0 : Math.max(0, measured - 2)
+    });
   }
 });
 

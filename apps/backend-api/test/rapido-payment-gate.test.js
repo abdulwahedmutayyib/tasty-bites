@@ -6,9 +6,9 @@ const test = require('node:test');
 const jwt = require('jsonwebtoken');
 const { createApp } = require('../src/app');
 
-function harness({ status, paid }) {
+function harness({ status, paid, distanceKm = 2.5 }) {
   const state = {
-    order: { id: '41', status, branch_id: '1', delivery_mode: 'RAPIDO', customer_lat: 12.98, customer_lng: 77.64, customer_address: 'Customer address', distance_km: '2.5', updated_at: new Date().toISOString(), branch_lat: 12.97, branch_lng: 77.61, branch_address: 'Store address' },
+    order: { id: '41', status, branch_id: '1', delivery_mode: 'RAPIDO', customer_lat: 12.98, customer_lng: 77.64, customer_address: 'Customer address', distance_km: String(distanceKm), updated_at: new Date().toISOString(), branch_lat: 12.97, branch_lng: 77.61, branch_address: 'Store address' },
     paid,
     deliveries: [],
     bookings: 0
@@ -42,6 +42,7 @@ function harness({ status, paid }) {
     JWT_SECRET: 'unit-test-secret-that-is-long-enough-123', JWT_ISSUER: 'tasty-bites-api', JWT_AUDIENCE: 'tasty-bites-admin',
     corsOrigins: [], RATE_LIMIT_WINDOW_MS: 60000, RATE_LIMIT_MAX: 100, ORDER_RATE_LIMIT_MAX: 20,
     DELIVERY_PROVIDER: 'rapido',
+    RAPIDO_WEBHOOK_SECRET: 'local-rapido-webhook-secret',
     deliveryProvider: {
       async createBooking() { state.bookings += 1; return { externalBookingId: `rapido-${state.bookings}`, status: 'CREATED' }; },
       async cancelBooking() { return { status: 'CANCELLED' }; }
@@ -81,4 +82,24 @@ test('paid confirmed Rapido order books once on READY_FOR_PICKUP and repeated re
   assert.equal((await app.update('READY_FOR_PICKUP')).status, 200);
   assert.equal(app.state.bookings, 1);
   assert.equal(app.state.deliveries.length, 1);
+});
+
+test('an order at exactly 2 km never books Rapido', async (t) => {
+  const app = harness({ status: 'CONFIRMED', paid: true, distanceKm: 2 });
+  t.after(() => new Promise((resolve) => app.server.close(resolve)));
+  assert.equal((await app.update('PREPARING')).status, 200);
+  assert.equal((await app.update('READY_FOR_PICKUP')).status, 200);
+  assert.equal(app.state.bookings, 0);
+  assert.equal(app.state.deliveries.length, 0);
+});
+
+test('Rapido webhook rejects a bad raw-body signature', async (t) => {
+  const app = harness({ status: 'READY_FOR_PICKUP', paid: true });
+  t.after(() => new Promise((resolve) => app.server.close(resolve)));
+  await new Promise((resolve) => app.server.listening ? resolve() : app.server.once('listening', resolve));
+  const response = await fetch(`http://127.0.0.1:${app.server.address().port}/api/webhooks/rapido`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-rapido-signature': '00'.repeat(32) },
+    body: JSON.stringify({ externalBookingId: 'rapido-existing', status: 'DELIVERED' })
+  });
+  assert.equal(response.status, 401);
 });

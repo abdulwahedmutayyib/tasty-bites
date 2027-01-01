@@ -2,10 +2,10 @@
 
 const { randomUUID } = require('node:crypto');
 
-function createDeliveryProvider({ mode = 'mock', apiKey = '', baseUrl = '' } = {}) {
+function createDeliveryProvider({ mode = 'mock', apiKey = '', baseUrl = '', apiToken = '' } = {}) {
   if (mode === 'rapido' && (!apiKey || !baseUrl)) throw new Error('RAPIDO_API_KEY and RAPIDO_API_BASE_URL are required for the Rapido adapter.');
   async function request(path, options = {}) {
-    const response = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`, { ...options, headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', ...options.headers } });
+    const response = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`, { ...options, headers: { Authorization: `Bearer ${apiToken || apiKey}`, 'Content-Type': 'application/json', ...options.headers } });
     if (!response.ok) throw new Error(`Delivery aggregator request failed (${response.status}).`);
     return response.status === 204 ? {} : response.json();
   }

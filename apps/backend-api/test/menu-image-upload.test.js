@@ -29,7 +29,7 @@ test('menu image routes authenticate, validate and safely serve stored files', a
         imageUrl = values[0];
         return { rowCount: 1, rows: [{ ...menuItem, image_url: imageUrl }] };
       }
-      if (sql.includes('FROM menu_items ORDER BY id')) {
+      if (sql.includes('FROM menu_items m') && sql.includes('ORDER BY m.id')) {
         return { rowCount: 1, rows: [{ ...menuItem, image_url: imageUrl }] };
       }
       if (sql.includes('INSERT INTO menu_items')) {

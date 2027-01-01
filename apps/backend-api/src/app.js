@@ -33,6 +33,7 @@ function createApp({ pool, io, config, menuImageStorage }) {
     maxAge: 600
   }));
   app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '32kb' }));
+  app.use('/api/webhooks/rapido', express.raw({ type: 'application/json', limit: '32kb' }));
   app.use(express.json({ limit: '32kb', strict: true, type: 'application/json' }));
   app.use((req, res, next) => {
     const end = metrics.duration.startTimer();
@@ -82,7 +83,7 @@ function createApp({ pool, io, config, menuImageStorage }) {
   });
   const { createDeliveryProvider } = require('./services/deliveryProvider');
   const { createPaymentGateway } = require('./services/paymentGateway');
-  config.deliveryProvider ||= createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, baseUrl: config.RAPIDO_API_BASE_URL });
+  config.deliveryProvider ||= createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, apiToken: config.RAPIDO_API_TOKEN, baseUrl: config.RAPIDO_API_BASE_URL });
   config.paymentGateway ||= createPaymentGateway(config);
   app.use('/api', createApiRouter({ pool, io, config, metrics, menuImageStorage }));
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));

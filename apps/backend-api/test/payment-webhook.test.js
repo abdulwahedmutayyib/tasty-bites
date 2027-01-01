@@ -14,6 +14,7 @@ function harness({ razorpayPayments = [] } = {}) {
   const client = { async query(sql, values = []) {
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rowCount: 0, rows: [] };
     if (sql.includes('FROM payments p JOIN orders o')) return { rowCount: 1, rows: [{ order_id: '42', status: state.paymentStatus, order_status: state.orderStatus }] };
+    if (sql.includes('SELECT o.total_cents,p.amount_cents')) return { rowCount: 1, rows: [{ total_cents: 1500, amount_cents: 1500 }] };
     if (sql.includes('INSERT INTO payment_webhook_events')) {
       const key = `${values[1]}:${values[3]}`;
       if (state.events.has(values[0]) || state.eventPayments.has(key)) return { rowCount: 0, rows: [] };
@@ -22,7 +23,7 @@ function harness({ razorpayPayments = [] } = {}) {
     if (sql.includes("UPDATE payments SET status='PAID'")) { state.paymentStatus = 'PAID'; state.paymentId = values[0]; return { rowCount: 1, rows: [] }; }
     if (sql.includes("UPDATE payments SET status='FAILED'")) { state.paymentStatus = 'FAILED'; return { rowCount: 1, rows: [] }; }
     if (sql.includes("UPDATE orders SET status='CONFIRMED'")) { state.orderStatus = 'CONFIRMED'; return { rowCount: 1, rows: [] }; }
-    if (sql.includes('SELECT o.id,o.status,o.customer_phone')) return { rowCount: 1, rows: [{ id: '42', status: state.orderStatus, customer_phone: '1234567890', gateway_order_id: 'order_rzp_42', amount_cents: 1500, payment_status: state.paymentStatus }] };
+    if (sql.includes('SELECT o.id,o.status,o.customer_phone')) return { rowCount: 1, rows: [{ id: '42', status: state.orderStatus, customer_phone: '1234567890', total_cents: 1500, gateway_order_id: 'order_rzp_42', amount_cents: 1500, payment_status: state.paymentStatus }] };
     if (sql.includes('SELECT status FROM orders WHERE id=$1 FOR UPDATE')) return { rowCount: 1, rows: [{ status: state.orderStatus }] };
     throw new Error(`Unexpected SQL: ${sql}`);
   }, release() {} };
