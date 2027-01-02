@@ -88,7 +88,7 @@ async function createOrder(pool, payload, options = {}) {
     const branchResult = await client.query('SELECT id, lat, lng, address FROM branches WHERE id = $1 AND is_active = TRUE', [input.branchId]);
     if (!branchResult.rowCount) { const error = new Error('Selected branch is unavailable.'); error.status = 422; error.code = 'BRANCH_UNAVAILABLE'; throw error; }
     const branch = branchResult.rows[0];
-    const distanceKm = haversineKm(Number(branch.lat), Number(branch.lng), input.customerLat, input.customerLng);
+    const distanceKm = Number(haversineKm(Number(branch.lat), Number(branch.lng), input.customerLat, input.customerLng).toFixed(6));
     const quote = deliveryQuote(distanceKm, options.extraKmRateCents ?? options.deliveryRateCentsPerKm ?? 0, options.rapidoBaseSurchargeCents ?? 0);
     const ids = input.items.map((item) => item.menuItemId);
     const menuResult = await client.query(
@@ -152,9 +152,12 @@ async function createOrder(pool, payload, options = {}) {
     const total = subtotal - discount + quote.baseDeliveryFeeCents + quote.extraRideFareCents;
     const orderResult = await client.query(
       `INSERT INTO orders (customer_name, customer_phone, recipient_name, recipient_phone, location_source, promo_code, subtotal_cents, discount_cents, total_cents,
-         status, branch_id, customer_lat, customer_lng, customer_address, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING_PAYMENT',$10,$11,$12,$13,$14,$15,$16,$17,$18)
-       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at, branch_id, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode`,
+         status, branch_id, customer_lat, customer_lng, customer_address, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode,
+         delivery_provider, delivery_status, attention_required)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PENDING_PAYMENT',$10,$11,$12,$13,$14,$15,$16,$17,$18,
+         CASE WHEN $18='FREE_LOCAL' THEN 'SELF' ELSE NULL END,
+         CASE WHEN $18='FREE_LOCAL' THEN 'SELF' ELSE NULL END,FALSE)
+       RETURNING id, status, subtotal_cents, discount_cents, total_cents, created_at, branch_id, distance_km, delivery_fee_cents, base_delivery_fee_cents, extra_ride_fare_cents, delivery_mode, delivery_provider, delivery_status, attention_required`,
       [input.customerName, input.customerPhone, input.recipientName || input.customerName, input.recipientPhone || input.customerPhone, input.locationSource,
         offer?.code ?? null, subtotal, discount, total, input.branchId, input.customerLat, input.customerLng, input.customerAddress, distanceKm.toFixed(6), quote.deliveryFeeCents,
         quote.baseDeliveryFeeCents, quote.extraRideFareCents, quote.deliveryMode]

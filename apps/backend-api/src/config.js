@@ -28,10 +28,14 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().default(''),
   PAYMENT_WEBHOOK_SECRET: z.string().default(''),
   DELIVERY_PROVIDER: z.enum(['mock', 'rapido']).default('mock'),
+  DELIVERY_PROVIDER_ORDER: z.string().default('RAPIDO'),
+  DELIVERY_PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(100).max(300000).default(60000),
   RAPIDO_API_KEY: z.string().default(''),
   RAPIDO_API_TOKEN: z.string().default(''),
   RAPIDO_API_BASE_URL: z.string().default(''),
   RAPIDO_WEBHOOK_SECRET: z.string().default(''),
+  PROVIDER_2_WEBHOOK_SECRET: z.string().default(''),
+  PROVIDER_3_WEBHOOK_SECRET: z.string().default(''),
   S3_BUCKET: z.string().default(''),
   S3_REGION: z.string().default('')
 });

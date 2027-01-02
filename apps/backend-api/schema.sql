@@ -63,19 +63,24 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_lat DOUBLE PRECISION,
   customer_lng DOUBLE PRECISION,
   customer_address TEXT,
-  distance_km NUMERIC(8,3) CHECK (distance_km IS NULL OR distance_km >= 0),
+  distance_km NUMERIC(10,6) CHECK (distance_km IS NULL OR distance_km >= 0),
   delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0),
   base_delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (base_delivery_fee_cents >= 0),
   extra_ride_fare_cents INTEGER NOT NULL DEFAULT 0 CHECK (extra_ride_fare_cents >= 0),
   delivered_at TIMESTAMPTZ,
   delivery_mode TEXT CHECK (delivery_mode IS NULL OR delivery_mode IN ('FREE_LOCAL', 'RAPIDO')),
+  delivery_provider TEXT,
+  external_delivery_id TEXT,
+  delivery_status TEXT CHECK (delivery_status IS NULL OR delivery_status IN ('SELF','REQUESTED','ASSIGNED','PICKED_UP','DELIVERED','CANCELLED','FAILED','TIMEOUT','NO_DRIVER')),
+  attention_required BOOLEAN NOT NULL DEFAULT FALSE,
   promo_code TEXT REFERENCES offers(code),
   subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
   discount_cents INTEGER NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT orders_total_check CHECK (total_cents = subtotal_cents - discount_cents + base_delivery_fee_cents + extra_ride_fare_cents)
+  CONSTRAINT orders_total_check CHECK (total_cents = subtotal_cents - discount_cents + base_delivery_fee_cents + extra_ride_fare_cents),
+  CONSTRAINT orders_self_delivery_guard CHECK (NOT (delivery_mode='FREE_LOCAL' OR (distance_km IS NOT NULL AND distance_km<=2)) OR (delivery_provider='SELF' AND external_delivery_id IS NULL AND attention_required=FALSE))
 );
 
 CREATE TABLE IF NOT EXISTS order_items (
@@ -147,17 +152,42 @@ CREATE TABLE IF NOT EXISTS deliveries (
   rider_name TEXT,
   rider_phone TEXT,
   tracking_url TEXT,
-  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CREATED', 'ASSIGNED', 'PICKED_UP', 'DELIVERED', 'CANCELLED', 'FAILED')),
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CREATED', 'ASSIGNED', 'PICKED_UP', 'DELIVERED', 'CANCELLED', 'FAILED', 'TIMEOUT', 'NO_DRIVER')),
   attention_required BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS delivery_attempts (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  external_delivery_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('REQUESTED','ASSIGNED','NO_DRIVER','CANCELLED','FAILED','TIMEOUT')),
+  error_message TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_attempts_one_assigned_per_order_idx
+  ON delivery_attempts(order_id) WHERE status='ASSIGNED';
+CREATE INDEX IF NOT EXISTS delivery_attempts_order_recent_idx ON delivery_attempts(order_id,created_at DESC);
+CREATE OR REPLACE FUNCTION reject_self_delivery_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM orders WHERE id=NEW.order_id AND (delivery_mode='FREE_LOCAL' OR distance_km<=2)) THEN
+    RAISE EXCEPTION 'Self-delivery orders cannot create external delivery attempts' USING ERRCODE='check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS delivery_attempts_self_delivery_guard ON delivery_attempts;
+CREATE TRIGGER delivery_attempts_self_delivery_guard BEFORE INSERT OR UPDATE OF order_id ON delivery_attempts
+  FOR EACH ROW EXECUTE FUNCTION reject_self_delivery_attempt();
 CREATE TABLE IF NOT EXISTS delivery_webhook_events (
   event_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'RAPIDO',
   external_booking_id TEXT NOT NULL,
   status TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE(external_booking_id,status)
+  UNIQUE(provider,external_booking_id,status)
 );
 
 INSERT INTO menu_items (name, description, category, price_cents, is_vegetarian, dietary_type)

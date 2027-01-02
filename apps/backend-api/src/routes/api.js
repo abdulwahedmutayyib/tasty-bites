@@ -7,6 +7,7 @@ const { authenticateToken, requireAdmin, requireMasterAdmin } = require('../midd
 const { calculateDiscount, loadApplicableOffer, createOrder, haversineKm, deliveryQuote } = require('../services/orders');
 const { inspectImage } = require('../services/menuImageStorage');
 const { verifyHmac } = require('../services/webhookSignature');
+const { dispatchOrder, applyProviderWebhook, normalizeStatus } = require('../services/deliveryDispatch');
 const crypto = require('node:crypto');
 
 function verifyPassword(password, stored) {
@@ -185,49 +186,21 @@ function createApiRouter({ pool, io, config, metrics, menuImageStorage }) {
       payment: { ...order.payment, mode: config.PAYMENT_MODE, keyId: config.PAYMENT_MODE === 'razorpay' ? config.RAZORPAY_KEY_ID : undefined } });
   }));
 
-  async function applyRapidoStatus(externalBookingId, status, eventId) {
-    const normalized = String(status || '').toUpperCase().replace(/[ -]+/g, '_');
-    const mapping = {
-      ACCEPTED: { delivery: 'ASSIGNED', order: null }, BOOKED: { delivery: 'ASSIGNED', order: null },
-      ARRIVED_AT_PICKUP: { delivery: 'ASSIGNED', order: null }, ARRIVED: { delivery: 'ASSIGNED', order: null },
-      RIDER_ASSIGNED: { delivery: 'ASSIGNED', order: null },
-      PICKED_UP: { delivery: 'PICKED_UP', order: 'OUT_FOR_DELIVERY' }, RIDER_PICKED_UP: { delivery: 'PICKED_UP', order: 'OUT_FOR_DELIVERY' },
-      IN_TRANSIT: { delivery: 'PICKED_UP', order: 'OUT_FOR_DELIVERY' }, STARTED: { delivery: 'PICKED_UP', order: 'OUT_FOR_DELIVERY' }, OUT_FOR_DELIVERY: { delivery: 'PICKED_UP', order: 'OUT_FOR_DELIVERY' },
-      COMPLETED: { delivery: 'DELIVERED', order: 'DELIVERED' }, DELIVERED: { delivery: 'DELIVERED', order: 'DELIVERED' },
-      CANCELLED: { delivery: 'CANCELLED', attention: true }, CANCELED: { delivery: 'CANCELLED', attention: true }, FAILED: { delivery: 'FAILED', attention: true }
-    };
-    const next = mapping[normalized]; if (!next) return { ignored: true };
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const found = await client.query('SELECT d.id,d.order_id,d.status,o.status AS order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.external_booking_id=$1 FOR UPDATE OF d,o', [externalBookingId]);
-      if (!found.rowCount) { await client.query('ROLLBACK'); return { missing: true }; }
-      const row = found.rows[0];
-      const inserted = await client.query('INSERT INTO delivery_webhook_events(event_id,external_booking_id,status) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING event_id', [eventId || `rapido:${externalBookingId}:${normalized}`, externalBookingId, normalized]);
-      if (!inserted.rowCount) { await client.query('COMMIT'); return { duplicate: true, status: row.order_status }; }
-      if (row.order_status !== 'DELIVERED' && !next.attention) {
-        const rank = { PENDING: 0, CREATED: 0, ASSIGNED: 1, OUT_FOR_DELIVERY: 2, DELIVERED: 3 };
-        const currentRank = rank[row.order_status] ?? 0; const nextRank = next.order === 'DELIVERED' ? 3 : next.order === 'OUT_FOR_DELIVERY' ? 2 : 1;
-        if (nextRank >= currentRank) {
-          await client.query('UPDATE deliveries SET status=$1,attention_required=FALSE,updated_at=now() WHERE id=$2', [next.delivery, row.id]);
-          if (next.order) await client.query('UPDATE orders SET status=$1,delivered_at=CASE WHEN $1=\'DELIVERED\' THEN COALESCE(delivered_at,now()) ELSE delivered_at END,updated_at=now() WHERE id=$2 AND status <> \'DELIVERED\'', [next.order, row.order_id]);
-        }
-      } else if (next.attention && row.order_status !== 'DELIVERED') {
-        await client.query('UPDATE deliveries SET status=$1,attention_required=TRUE,updated_at=now() WHERE id=$2', [next.delivery, row.id]);
-      }
-      await client.query('COMMIT');
-      return { orderId: row.order_id, status: next.order || row.order_status, attention: Boolean(next.attention) };
-    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
-  }
+  const configuredDeliveryProviders = config.deliveryProvider.providers || String(config.DELIVERY_PROVIDER_ORDER || 'RAPIDO').split(',').map((name) => name.trim().toUpperCase()).filter(Boolean);
 
-  router.post('/webhooks/rapido', asyncRoute(async (req, res) => {
+  router.post('/webhooks/:provider', asyncRoute(async (req, res) => {
     if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: { code: 'RAW_BODY_REQUIRED', message: 'Webhook raw body is unavailable.' } });
-    if (!verifyHmac(req.body, req.get('x-rapido-signature') || '', config.RAPIDO_WEBHOOK_SECRET || '')) return res.status(401).json({ error: { code: 'INVALID_SIGNATURE', message: 'Webhook signature is invalid.' } });
+    const provider = String(req.params.provider || '').toUpperCase();
+    if (!configuredDeliveryProviders.includes(provider)) return res.status(404).json({ error: { code: 'PROVIDER_NOT_FOUND', message: 'Delivery provider is not configured.' } });
+    const secretKey = provider === 'RAPIDO' ? 'RAPIDO_WEBHOOK_SECRET' : `${provider}_WEBHOOK_SECRET`;
+    if (!config[secretKey]) return res.status(503).json({ error: { code: 'WEBHOOK_NOT_CONFIGURED', message: 'Delivery provider webhook verification is not configured.' } });
+    if (!verifyHmac(req.body, req.get(`x-${provider.toLowerCase()}-signature`) || '', config[secretKey])) return res.status(401).json({ error: { code: 'INVALID_SIGNATURE', message: 'Webhook signature is invalid.' } });
     let payload; try { payload = JSON.parse(req.body.toString('utf8')); } catch { return res.status(400).json({ error: { code: 'INVALID_WEBHOOK', message: 'Webhook payload is invalid.' } }); }
-    const parsed = z.object({ eventId: z.string().min(1).max(200).optional(), id: z.string().min(1).max(200).optional(), bookingId: z.string().min(1).max(200).optional(), externalBookingId: z.string().min(1).max(200).optional(), status: z.string().min(1).max(100) }).passthrough().safeParse(payload);
-    if (!parsed.success || !(parsed.data.bookingId || parsed.data.externalBookingId || parsed.data.id)) return res.status(400).json({ error: { code: 'INVALID_WEBHOOK', message: 'Webhook payload is invalid.' } });
-    const result = await applyRapidoStatus(parsed.data.externalBookingId || parsed.data.bookingId || parsed.data.id, parsed.data.status, parsed.data.eventId || req.get('x-rapido-event-id'));
-    if (result.missing) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Delivery booking not found.' } });
+    const parsed = z.object({ eventId: z.string().min(1).max(200).optional(), id: z.string().min(1).max(200).optional(), bookingId: z.string().min(1).max(200).optional(), booking_id: z.string().min(1).max(200).optional(), externalBookingId: z.string().min(1).max(200).optional(), externalDeliveryId: z.string().min(1).max(200).optional(), external_delivery_id: z.string().min(1).max(200).optional(), status: z.string().min(1).max(100) }).passthrough().safeParse(payload);
+    const externalDeliveryId = parsed.success && (parsed.data.externalDeliveryId || parsed.data.external_delivery_id || parsed.data.externalBookingId || parsed.data.bookingId || parsed.data.booking_id || parsed.data.id);
+    if (!parsed.success || !externalDeliveryId) return res.status(400).json({ error: { code: 'INVALID_WEBHOOK', message: 'Webhook payload is invalid.' } });
+    const result = await applyProviderWebhook(pool, { provider, externalDeliveryId, status: parsed.data.status, eventId: parsed.data.eventId || req.get(`x-${provider.toLowerCase()}-event-id`), deliveryProvider: config.deliveryProvider, timeoutMs: config.DELIVERY_PROVIDER_TIMEOUT_MS || 60000 });
+    if (result.missing) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Delivery dispatch not found.' } });
     if (result.orderId) io.emit('order:status', { id: result.orderId, status: result.status });
     return res.json({ received: true, ...result });
   }));
@@ -309,25 +282,30 @@ function createApiRouter({ pool, io, config, metrics, menuImageStorage }) {
 
   router.get('/orders/:id/tracking', asyncRoute(async (req, res) => {
     if (!idSchema.safeParse(req.params.id).success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Order ID is invalid.' } });
-    const result = await pool.query(`SELECT o.id,o.status,o.distance_km,o.delivery_fee_cents,o.base_delivery_fee_cents,o.extra_ride_fare_cents,o.delivery_mode,o.customer_address,o.recipient_name,o.recipient_phone,o.location_source,o.subtotal_cents,o.discount_cents,o.total_cents,o.delivered_at,
-      b.name AS branch_name,b.address AS pickup_address,b.lat AS pickup_lat,b.lng AS pickup_lng,d.rider_name,d.tracking_url,d.status AS delivery_status,d.attention_required
+    const result = await pool.query(`SELECT o.id,o.status,o.distance_km,o.delivery_fee_cents,o.base_delivery_fee_cents,o.extra_ride_fare_cents,o.delivery_mode,o.delivery_provider,o.external_delivery_id,o.delivery_status,o.attention_required,o.customer_address,o.recipient_name,o.recipient_phone,o.location_source,o.subtotal_cents,o.discount_cents,o.total_cents,o.delivered_at,
+      b.name AS branch_name,b.address AS pickup_address,b.lat AS pickup_lat,b.lng AS pickup_lng,d.rider_name,d.tracking_url
       FROM orders o JOIN branches b ON b.id=o.branch_id LEFT JOIN deliveries d ON d.order_id=o.id WHERE o.id=$1`, [req.params.id]);
     if (!result.rowCount) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Order not found.' } });
     const row = result.rows[0];
     return res.json({ orderId: row.id, status: row.status, distanceKm: Number(row.distance_km), deliveryFeeCents: row.delivery_fee_cents,
       baseDeliveryFeeCents: row.base_delivery_fee_cents, extraRideFareCents: row.extra_ride_fare_cents, subtotalCents: row.subtotal_cents, discountCents: row.discount_cents, totalCents: row.total_cents,
       recipientName: row.recipient_name, recipientPhone: row.recipient_phone, locationSource: row.location_source, deliveredAt: row.delivered_at, attentionRequired: row.attention_required,
-      deliveryMode: row.delivery_mode, pickup: { branch: row.branch_name, address: row.pickup_address, lat: row.pickup_lat, lng: row.pickup_lng },
+      deliveryMode: row.delivery_mode, deliveryProvider: row.delivery_provider || (row.delivery_mode === 'FREE_LOCAL' ? 'SELF' : null), externalDeliveryId: row.external_delivery_id, pickup: { branch: row.branch_name, address: row.pickup_address, lat: row.pickup_lat, lng: row.pickup_lng },
       drop: { address: row.customer_address }, riderName: row.rider_name, trackingUrl: row.tracking_url, deliveryStatus: row.delivery_status });
   }));
 
   router.post('/admin/orders/:id/delivery/reconcile', authenticate, requireAdmin, asyncRoute(async (req, res) => {
     if (!idSchema.safeParse(req.params.id).success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Order ID is invalid.' } });
-    const found = await pool.query(`SELECT d.external_booking_id,o.branch_id FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.order_id=$1`, [req.params.id]);
-    if (!found.rowCount) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Delivery booking not found.' } });
+    const found = await pool.query(`SELECT a.provider,a.external_delivery_id,o.branch_id,o.delivery_mode,o.distance_km
+      FROM delivery_attempts a JOIN orders o ON o.id=a.order_id
+      WHERE a.order_id=$1 AND a.external_delivery_id IS NOT NULL AND a.status IN ('REQUESTED','ASSIGNED')
+      ORDER BY a.created_at DESC LIMIT 1`, [req.params.id]);
+    if (!found.rowCount) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Delivery dispatch not found.' } });
     if (req.auth.role === 'BRANCH_ADMIN' && String(req.auth.branchId) !== String(found.rows[0].branch_id)) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Branch administrators can only check their own deliveries.' } });
-    const remote = await config.deliveryProvider.getTrackingStatus(found.rows[0].external_booking_id);
-    const result = await applyRapidoStatus(found.rows[0].external_booking_id, remote.status, remote.eventId || `poll:${found.rows[0].external_booking_id}:${String(remote.status).toUpperCase()}`);
+    if (found.rows[0].delivery_mode !== 'RAPIDO' || Number(found.rows[0].distance_km) <= 2) return res.json({ received: true, ignored: true, selfDelivery: true });
+    const { provider, external_delivery_id: externalDeliveryId } = found.rows[0];
+    const remote = await config.deliveryProvider.reconcileStatus(provider, externalDeliveryId);
+    const result = await applyProviderWebhook(pool, { provider, externalDeliveryId, status: remote.status, eventId: remote.eventId || `poll:${provider}:${externalDeliveryId}:${normalizeStatus(remote.status)}`, deliveryProvider: config.deliveryProvider, timeoutMs: config.DELIVERY_PROVIDER_TIMEOUT_MS || 60000 });
     if (result.orderId) io.emit('order:status', { id: result.orderId, status: result.status });
     return res.json({ received: true, ...result });
   }));
@@ -342,9 +320,11 @@ function createApiRouter({ pool, io, config, metrics, menuImageStorage }) {
   router.get('/admin/orders', authenticate, requireAdmin, asyncRoute(async (req, res) => {
     const result = await pool.query(
       `SELECT o.id, o.customer_name, o.customer_phone, o.status, o.promo_code,
-              o.subtotal_cents, o.discount_cents, o.total_cents, o.created_at, o.branch_id, o.distance_km, o.delivery_fee_cents, o.base_delivery_fee_cents, o.extra_ride_fare_cents, o.delivery_mode,
+              o.subtotal_cents, o.discount_cents, o.total_cents, o.created_at, o.branch_id, o.distance_km, o.delivery_fee_cents, o.base_delivery_fee_cents, o.extra_ride_fare_cents, o.delivery_mode, o.delivery_provider, o.external_delivery_id, o.delivery_status,
               o.recipient_name, o.recipient_phone, o.location_source, o.delivered_at,
-              COALESCE((SELECT attention_required FROM deliveries d WHERE d.order_id=o.id),FALSE) AS attention_required,
+              o.attention_required,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object('provider',recent.provider,'status',recent.status,'errorMessage',recent.error_message,'createdAt',recent.created_at) ORDER BY recent.created_at DESC)
+                FROM (SELECT provider,status,error_message,created_at FROM delivery_attempts WHERE order_id=o.id ORDER BY created_at DESC LIMIT 5) recent),'[]'::jsonb) AS delivery_attempts,
               COALESCE(jsonb_agg(jsonb_build_object(
                 'id', oi.id, 'menuItemId', oi.menu_item_id, 'name', oi.item_name,
                 'quantity', oi.quantity, 'unitPriceCents', oi.unit_price_cents, 'addOns', oi.add_ons
@@ -494,64 +474,59 @@ function createApiRouter({ pool, io, config, metrics, menuImageStorage }) {
     if (!parsed.success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Request body is invalid.', details: parsed.error.flatten() } });
     const transitions = { CONFIRMED: ['PENDING_PAYMENT'], PREPARING: ['CONFIRMED'], READY_FOR_PICKUP: ['PREPARING'], OUT_FOR_DELIVERY: ['READY_FOR_PICKUP'], DELIVERED: ['OUT_FOR_DELIVERY'], CANCELLED: ['PENDING_PAYMENT', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'] };
     const client = await pool.connect();
-    let updatedOrder;
+    let updatedOrder, order, shouldDispatch = false, cancelledDispatch = null;
     try {
       await client.query('BEGIN');
       const current = await client.query(`SELECT o.*,b.lat AS branch_lat,b.lng AS branch_lng,b.address AS branch_address
         FROM orders o LEFT JOIN branches b ON b.id=o.branch_id WHERE o.id=$1 FOR UPDATE OF o`, [req.params.id]);
       if (!current.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Order not found.' } }); }
-      const order = current.rows[0];
+      order = current.rows[0];
       if (req.auth.role === 'BRANCH_ADMIN' && String(req.auth.branchId) !== String(order.branch_id)) { await client.query('ROLLBACK'); return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Branch administrators can only update their own orders.' } }); }
-
-      if (parsed.data.status === 'READY_FOR_PICKUP' && order.delivery_mode === 'RAPIDO' && Number(order.distance_km) > 2) {
+      const selfDelivery = order.delivery_mode !== 'RAPIDO' || Number(order.distance_km) <= 2;
+      if (parsed.data.status === 'READY_FOR_PICKUP' && !selfDelivery) {
         const paid = await client.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='PAID'", [req.params.id]);
-        if (!paid.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ error: { code: 'PAYMENT_REQUIRED', message: 'Rapido delivery can only be booked after customer payment is confirmed.' } }); }
+        if (!paid.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ error: { code: 'PAYMENT_REQUIRED', message: 'Rapido delivery can only be dispatched after customer payment is confirmed.' } }); }
       }
-      // Repeated delivery-state requests are safe retries. The locked order row
-      // serializes concurrent requests before we inspect the unique delivery row.
       if (parsed.data.status === 'READY_FOR_PICKUP' && order.status === 'READY_FOR_PICKUP') {
-        await client.query('COMMIT');
-        return res.json({ order: { id: order.id, status: order.status, updated_at: order.updated_at } });
-      }
-      if (!transitions[parsed.data.status].includes(order.status)) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({ error: { code: 'INVALID_TRANSITION', message: `Cannot move an order from ${order.status} to ${parsed.data.status}.` } });
-      }
-      if (parsed.data.status === 'CONFIRMED') {
-        const paid = await client.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='PAID'", [req.params.id]);
-        if (!paid.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ error: { code: 'PAYMENT_REQUIRED', message: 'A paid payment is required before confirmation.' } }); }
-      }
-
-      if (parsed.data.status === 'READY_FOR_PICKUP' && order.delivery_mode === 'RAPIDO' && Number(order.distance_km) > 2 && order.status === 'PREPARING') {
-        const existing = await client.query('SELECT id FROM deliveries WHERE order_id=$1 FOR UPDATE', [req.params.id]);
-        if (!existing.rowCount) {
-          let delivery;
-          try {
-            delivery = await config.deliveryProvider.createBooking({
-              pickup: { lat: Number(order.branch_lat), lng: Number(order.branch_lng), address: order.branch_address },
-              drop: { lat: Number(order.customer_lat), lng: Number(order.customer_lng), address: order.customer_address },
-              idempotencyKey: `tasty-bites-order-${order.id}`
-            });
-          } catch (error) { metrics.deliveryBookings.inc({ status: 'FAILED' }); throw error; }
-          await client.query(`INSERT INTO deliveries (order_id,provider,external_booking_id,rider_name,rider_phone,tracking_url,status)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [req.params.id, config.DELIVERY_PROVIDER, delivery.externalBookingId, delivery.riderName, delivery.riderPhone, delivery.trackingUrl, delivery.status]);
-          metrics.deliveryBookings.inc({ status: 'CREATED' });
+        await client.query('COMMIT'); shouldDispatch = true; updatedOrder = { id: order.id, status: order.status, updated_at: order.updated_at };
+      } else {
+        if (!transitions[parsed.data.status].includes(order.status)) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: { code: 'INVALID_TRANSITION', message: `Cannot move an order from ${order.status} to ${parsed.data.status}.` } });
         }
+        if (parsed.data.status === 'CONFIRMED') {
+          const paid = await client.query("SELECT 1 FROM payments WHERE order_id=$1 AND status='PAID'", [req.params.id]);
+          if (!paid.rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ error: { code: 'PAYMENT_REQUIRED', message: 'A paid payment is required before confirmation.' } }); }
+        }
+        if (parsed.data.status === 'CANCELLED' && !selfDelivery && order.delivery_provider && order.external_delivery_id) {
+          cancelledDispatch = { provider: order.delivery_provider, externalDeliveryId: order.external_delivery_id };
+        }
+        const deliveryStatus = { READY_FOR_PICKUP: selfDelivery ? 'SELF' : undefined, OUT_FOR_DELIVERY: 'PICKED_UP', DELIVERED: 'DELIVERED', CANCELLED: 'CANCELLED' }[parsed.data.status];
+        const updated = await client.query(`UPDATE orders SET status=$1,
+          delivery_status=COALESCE($2,delivery_status),
+          attention_required=CASE WHEN $1='CANCELLED' THEN FALSE ELSE attention_required END,
+          delivered_at=CASE WHEN $1='DELIVERED' THEN COALESCE(delivered_at,now()) ELSE delivered_at END,
+          updated_at=now() WHERE id=$3 RETURNING id,status,updated_at,delivered_at`, [parsed.data.status, deliveryStatus || null, req.params.id]);
+        if (deliveryStatus && !selfDelivery) await client.query('UPDATE deliveries SET status=$1,updated_at=now() WHERE order_id=$2', [deliveryStatus, req.params.id]);
+        await client.query('COMMIT');
+        updatedOrder = updated.rows[0];
+        shouldDispatch = parsed.data.status === 'READY_FOR_PICKUP';
       }
-      if (parsed.data.status === 'CANCELLED') {
-        const booking = await client.query('SELECT external_booking_id FROM deliveries WHERE order_id=$1 AND external_booking_id IS NOT NULL FOR UPDATE', [req.params.id]);
-        if (booking.rowCount) await config.deliveryProvider.cancelBooking(booking.rows[0].external_booking_id);
-      }
-      const updated = await client.query(`UPDATE orders SET status=$1,delivered_at=CASE WHEN $1='DELIVERED' THEN COALESCE(delivered_at,now()) ELSE delivered_at END,updated_at=now() WHERE id=$2 RETURNING id,status,updated_at,delivered_at`, [parsed.data.status, req.params.id]);
-      const deliveryStatus = { OUT_FOR_DELIVERY: 'PICKED_UP', DELIVERED: 'DELIVERED', CANCELLED: 'CANCELLED' }[parsed.data.status];
-      if (deliveryStatus) await client.query('UPDATE deliveries SET status=$1,updated_at=now() WHERE order_id=$2', [deliveryStatus, req.params.id]);
-      await client.query('COMMIT');
-      updatedOrder = updated.rows[0];
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       throw error;
     } finally { client.release(); }
+
+    if (cancelledDispatch) {
+      try { await config.deliveryProvider.cancelDispatch(cancelledDispatch.provider, cancelledDispatch.externalDeliveryId); } catch { /* admin can see the cancelled attempt and retry manually */ }
+      await pool.query("UPDATE delivery_attempts SET status='CANCELLED',updated_at=now() WHERE order_id=$1 AND provider=$2 AND external_delivery_id=$3 AND status IN ('REQUESTED','ASSIGNED')", [req.params.id, cancelledDispatch.provider, cancelledDispatch.externalDeliveryId]);
+    }
+    if (shouldDispatch) {
+      const result = await dispatchOrder(pool, { orderId: req.params.id, deliveryProvider: config.deliveryProvider,
+        providerOrder: configuredDeliveryProviders, timeoutMs: config.DELIVERY_PROVIDER_TIMEOUT_MS || 60000 });
+      if (result.failed) metrics.deliveryBookings.inc({ status: 'FAILED' });
+      else if (result.assigned || result.requested) metrics.deliveryBookings.inc({ status: 'CREATED' });
+    }
     io.emit('order:status', updatedOrder);
     return res.json({ order: updatedOrder });
   }));

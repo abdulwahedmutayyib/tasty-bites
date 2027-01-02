@@ -28,3 +28,8 @@
 .map-picker span { top: 9px; }
 .map-picker small { bottom: 8px; }
 .map-picker b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 6px 9px; color: #fff; background: #bd4932; border-radius: 50%; }
+.checkout .upload-button,.checkout .geocode-button { width: 100%; min-height: 42px; border: 1px solid #e9c9b7; border-radius: 8px; background: #fff3ea; color: #a34b2e; font-weight: 700; }
+.checkout .upload-button:focus-visible,.checkout .geocode-button:focus-visible,.checkout .map-picker:focus-visible { outline: 3px solid #f37340; outline-offset: 2px; }
+.checkout .geocode-button:disabled { opacity: .65; cursor: wait; }
+.checkout .address-error { margin: -7px 0 4px; color: #a53427; font-size: 12px; line-height: 1.45; }
+.checkout .map-picker { display: block; flex: none; min-height: 130px; touch-action: manipulation; }
