@@ -4,21 +4,27 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const path = require('node:path');
-const { collectDefaultMetrics, Counter, Histogram, Gauge } = require('prom-client');
+const client = require('prom-client');
+const { Counter, Histogram, Gauge } = client;
 const { createApiRouter } = require('./routes/api');
+
+function getOrCreateMetric(name, Metric, options) {
+  return client.register.getSingleMetric(name) || new Metric(options);
+}
+
+const metrics = {
+  requests: getOrCreateMetric('http_requests_total', Counter, { name: 'http_requests_total', help: 'HTTP requests', labelNames: ['method', 'route', 'status_code'] }),
+  duration: getOrCreateMetric('http_request_duration_seconds', Histogram, { name: 'http_request_duration_seconds', help: 'HTTP request duration in seconds', labelNames: ['method', 'route', 'status_code'], buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5] }),
+  orders: getOrCreateMetric('orders_created_total', Counter, { name: 'orders_created_total', help: 'Successfully created customer orders' }),
+  activeOrders: getOrCreateMetric('active_orders', Gauge, { name: 'active_orders', help: 'Orders not yet delivered or cancelled' }),
+  paymentWebhooks: getOrCreateMetric('payment_webhook_outcomes_total', Counter, { name: 'payment_webhook_outcomes_total', help: 'Payment webhook outcomes', labelNames: ['outcome'] }),
+  deliveryBookings: getOrCreateMetric('delivery_booking_outcomes_total', Counter, { name: 'delivery_booking_outcomes_total', help: 'Delivery booking outcomes', labelNames: ['status'] }),
+  ordersByBranch: getOrCreateMetric('orders_by_branch_total', Counter, { name: 'orders_by_branch_total', help: 'Created orders by branch, dietary type and delivery mode', labelNames: ['branch_id', 'dietary_type', 'delivery_mode'] })
+};
+client.collectDefaultMetrics();
 
 function createApp({ pool, io, config, menuImageStorage }) {
   const app = express();
-  const metrics = {
-    requests: new Counter({ name: 'http_requests_total', help: 'HTTP requests', labelNames: ['method', 'route', 'status_code'] }),
-    duration: new Histogram({ name: 'http_request_duration_seconds', help: 'HTTP request duration in seconds', labelNames: ['method', 'route', 'status_code'], buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5] }),
-    orders: new Counter({ name: 'orders_created_total', help: 'Successfully created customer orders' }),
-    activeOrders: new Gauge({ name: 'active_orders', help: 'Orders not yet delivered or cancelled' }),
-    paymentWebhooks: new Counter({ name: 'payment_webhook_outcomes_total', help: 'Payment webhook outcomes', labelNames: ['outcome'] }),
-    deliveryBookings: new Counter({ name: 'delivery_booking_outcomes_total', help: 'Delivery booking outcomes', labelNames: ['status'] }),
-    ordersByBranch: new Counter({ name: 'orders_by_branch_total', help: 'Created orders by branch, dietary type and delivery mode', labelNames: ['branch_id', 'dietary_type', 'delivery_mode'] })
-  };
-  collectDefaultMetrics();
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -33,7 +39,7 @@ function createApp({ pool, io, config, menuImageStorage }) {
     maxAge: 600
   }));
   app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '32kb' }));
-  app.use('/api/webhooks/rapido', express.raw({ type: 'application/json', limit: '32kb' }));
+  app.use('/api/webhooks', express.raw({ type: 'application/json', limit: '32kb' }));
   app.use(express.json({ limit: '32kb', strict: true, type: 'application/json' }));
   app.use((req, res, next) => {
     const end = metrics.duration.startTimer();
@@ -83,7 +89,7 @@ function createApp({ pool, io, config, menuImageStorage }) {
   });
   const { createDeliveryProvider } = require('./services/deliveryProvider');
   const { createPaymentGateway } = require('./services/paymentGateway');
-  config.deliveryProvider ||= createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, apiToken: config.RAPIDO_API_TOKEN, baseUrl: config.RAPIDO_API_BASE_URL });
+  config.deliveryProvider ||= createDeliveryProvider({ mode: config.DELIVERY_PROVIDER, apiKey: config.RAPIDO_API_KEY, apiToken: config.RAPIDO_API_TOKEN, baseUrl: config.RAPIDO_API_BASE_URL, providerOrder: config.DELIVERY_PROVIDER_ORDER || 'RAPIDO' });
   config.paymentGateway ||= createPaymentGateway(config);
   app.use('/api', createApiRouter({ pool, io, config, metrics, menuImageStorage }));
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
